@@ -461,6 +461,10 @@ function Ensure-EnvFile {
   $envWasCreated = $false
   if (-not (Test-Path $script:EnvFile)) {
     Copy-Item (Join-Path $script:RootDir ".env.example") $script:EnvFile
+    Set-EnvValuesInFile $script:EnvFile @{
+      GOD_BACKEND_PORT = [string]$script:GodBackendPort
+      GOD_FRONTEND_PORT = [string]$script:GodFrontendPort
+    }
     $envWasCreated = $true
     Write-GodLog "Created .env from .env.example"
   }
@@ -1086,16 +1090,14 @@ function Setup-Dependencies {
   }
 
   $uv = Get-ToolPath @("uv")
-  $npm = Get-ToolPath @("npm.cmd", "npm")
+  $node = Get-ToolPath @("node.exe", "node")
+  $installFrontend = Join-PathMany $script:RootDir "scripts" "god_frontend_deps.mjs"
 
   Write-GodLog "Syncing backend Python dependencies"
   Invoke-CheckedCommand -FilePath $uv -Arguments @("sync", "--managed-python") -WorkingDirectory $script:BackendRoot
 
   $backendFrontend = Join-Path $script:BackendRoot "frontend"
-  if ((-not (Test-Path (Join-Path $backendFrontend "node_modules"))) -or (Get-EnvValue "GOD_FORCE_SETUP" "0") -eq "1") {
-    Write-GodLog "Installing control-room dependencies"
-    Invoke-CheckedCommand -FilePath $npm -Arguments @("ci", "--no-audit", "--no-fund", "--loglevel=error") -WorkingDirectory $backendFrontend
-  }
+  Invoke-CheckedCommand -FilePath $node -Arguments @($installFrontend, "control-room") -WorkingDirectory $backendFrontend
 
   if (-not $RuntimeRequired) {
     return
@@ -1105,10 +1107,7 @@ function Setup-Dependencies {
   Invoke-CheckedCommand -FilePath $uv -Arguments @("sync", "--locked", "--managed-python") -WorkingDirectory $script:RuntimeRoot
 
   $runtimeFrontend = Join-PathMany $script:RuntimeRoot "jiuwenswarm" "channels" "web" "frontend"
-  if ((-not (Test-Path (Join-Path $runtimeFrontend "node_modules"))) -or (Get-EnvValue "GOD_FORCE_SETUP" "0") -eq "1") {
-    Write-GodLog "Installing runtime UI dependencies"
-    Invoke-CheckedCommand -FilePath $npm -Arguments @("ci", "--no-audit", "--no-fund", "--loglevel=error") -WorkingDirectory $runtimeFrontend
-  }
+  Invoke-CheckedCommand -FilePath $node -Arguments @($installFrontend, "runtime UI") -WorkingDirectory $runtimeFrontend
 }
 
 function Sync-RuntimeModelEnv {
@@ -1273,6 +1272,7 @@ function Start-Frontend {
   $frontendCmd = @(
     "`$ErrorActionPreference = 'Stop'",
     "Set-Location $(Quote-PSLiteral $frontendRoot)",
+    "`$env:NODE_ENV = 'development'",
     "`$env:VITE_REPLAY_WORKSPACE_PATH = $(Quote-PSLiteral $script:LiveWorkspacePath)",
     "`$env:VITE_DEFAULT_REPLAY_HYPOTHESIS_ID = $(Quote-PSLiteral $script:GodExperiment)",
     "`$env:VITE_DEFAULT_REPLAY_EXPERIMENT_ID = $(Quote-PSLiteral $script:GodExperimentRun)",

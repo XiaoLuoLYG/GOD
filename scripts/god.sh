@@ -302,6 +302,8 @@ ensure_env_file() {
   local env_was_created=0
   if [[ ! -f "$ENV_FILE" ]]; then
     cp "$ROOT_DIR/.env.example" "$ENV_FILE"
+    set_env_values_in_file "$ENV_FILE" GOD_BACKEND_PORT "$(shell_quote "$GOD_BACKEND_PORT")" \
+      GOD_FRONTEND_PORT "$(shell_quote "$GOD_FRONTEND_PORT")"
     env_was_created=1
     log "Created .env from .env.example"
   fi
@@ -753,10 +755,7 @@ setup_deps() {
     (cd "$BACKEND_ROOT" && uv sync)
   fi
 
-  if [[ ! -d "$BACKEND_ROOT/frontend/node_modules" || "${GOD_FORCE_SETUP:-0}" == "1" ]]; then
-    log "Installing control-room dependencies"
-    npm ci --no-audit --no-fund --loglevel=error --prefix "$BACKEND_ROOT/frontend"
-  fi
+  (cd "$BACKEND_ROOT/frontend" && node "$ROOT_DIR/scripts/god_frontend_deps.mjs" "control-room")
 
   [[ "$runtime_required" == "1" ]] || return 0
 
@@ -764,10 +763,7 @@ setup_deps() {
   (cd "$RUNTIME_ROOT" && uv sync --locked --quiet)
 
   local runtime_frontend="$RUNTIME_ROOT/jiuwenswarm/channels/web/frontend"
-  if [[ ! -d "$runtime_frontend/node_modules" || "${GOD_FORCE_SETUP:-0}" == "1" ]]; then
-    log "Installing runtime UI dependencies"
-    npm ci --no-audit --no-fund --loglevel=error --prefix "$runtime_frontend"
-  fi
+  (cd "$runtime_frontend" && node "$ROOT_DIR/scripts/god_frontend_deps.mjs" "runtime UI")
 }
 
 ensure_runtime_instance() {
@@ -941,6 +937,7 @@ PY
   fi
   local frontend_cmd
   frontend_cmd="cd $(shell_quote "$BACKEND_ROOT/frontend")"
+  frontend_cmd+=" && export NODE_ENV=development"
   frontend_cmd+=" && export VITE_REPLAY_WORKSPACE_PATH=$(shell_quote "$LIVE_WORKSPACE_PATH")"
   frontend_cmd+=" && export VITE_DEFAULT_REPLAY_HYPOTHESIS_ID=$(shell_quote "$GOD_EXPERIMENT")"
   frontend_cmd+=" && export VITE_DEFAULT_REPLAY_EXPERIMENT_ID=$(shell_quote "$GOD_EXPERIMENT_RUN")"
