@@ -836,9 +836,15 @@ function Stop-PidFile {
       if ($current -and $current.CreationDate -eq $process.CreationDate) {
         $target = Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue
         if ($target) {
-          Stop-Process -InputObject $target -Force -ErrorAction SilentlyContinue
-          if (-not $target.WaitForExit(2000)) {
-            Stop-God "Service process $($process.ProcessId) did not stop"
+          try {
+            Stop-Process -InputObject $target -Force -ErrorAction Stop
+            if (-not $target.WaitForExit(2000)) {
+              Stop-God "Service process $($process.ProcessId) did not stop"
+            }
+          } catch {
+            # The shell may exit on its own as soon as its last child stops.
+            $remaining = Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId)" -ErrorAction Stop
+            if ($remaining -and $remaining.CreationDate -eq $process.CreationDate) { throw }
           }
         }
       }
