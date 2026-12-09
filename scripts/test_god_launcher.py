@@ -57,7 +57,7 @@ def main() -> None:
         check_frontend_install(root, fixture / "frontend")
         scripts = fixture / "scripts"
         scripts.mkdir()
-        for name in ("god.sh", "god.ps1", "god.cmd"):
+        for name in ("god.sh", "god.ps1", "god.cmd", "jiuwen-runtime.sha256"):
             shutil.copyfile(root / "scripts" / name, scripts / name)
         screen_dir = fixture / "screen"
         screen_dir.mkdir(mode=0o700)

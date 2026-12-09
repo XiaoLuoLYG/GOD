@@ -96,9 +96,7 @@ Useful day-to-day commands:
 ## 📜 License
 
 By contributing to GOD you agree that your contributions will be licensed under
-the [Apache License 2.0](LICENSE). Upstream LICENSE and NOTICE files are kept
-inside the integrated runtime checkouts (`agentsociety/`, `jiuwenclaw/`) and
-apply to those subtrees.
+the [Apache License 2.0](LICENSE). AgentSociety retains its upstream notices in `agentsociety/`. The optional JiuwenSwarm archive includes its license, notices, source revision, GOD patch and packaging script.
 
 ## 🛡️ Be kind
 

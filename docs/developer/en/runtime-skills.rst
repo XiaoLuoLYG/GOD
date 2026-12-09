@@ -1,12 +1,12 @@
 Runtime Skills
 ==============
 
-GOD uses JiuwenClaw as the out-of-process agent runtime and AgentSociety as the product-level skill execution path.
+AgentSociety executes skills. Residents can use JiuwenSwarm, Codex or an OpenAI-compatible API.
 
 Runtime bridge
 --------------
 
-The default local runtime instance is ``god-town``. Startup maps GOD model settings to both AgentSociety and JiuwenClaw environment variables, then starts JiuwenClaw services on local ports.
+For JiuwenSwarm residents, GOD verifies and caches the pinned runtime in this checkout. The default instance is ``god-town``. Its workspace and local memory live outside the code cache. Set ``RUNTIME_ROOT`` to use a compatible source tree.
 
 Relevant defaults:
 
@@ -26,4 +26,5 @@ Where to inspect
 - ``agentsociety/packages/agentsociety2/agentsociety2/backend/routers/agent_skills.py``
 - ``agentsociety/packages/agentsociety2/agentsociety2/backend/routers/god_setup.py``
 - ``agentsociety/packages/agentsociety2/agentsociety2/backend/routers/experiment_configs.py``
-- ``jiuwenclaw/``
+- ``scripts/god_runtime.py``
+- ``scripts/jiuwen-runtime.sha256``

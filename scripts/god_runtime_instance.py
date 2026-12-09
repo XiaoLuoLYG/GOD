@@ -13,7 +13,6 @@ from ruamel.yaml import YAML
 
 from jiuwenswarm.common.utils import prepare_workspace
 from jiuwenswarm.instance_manager import (
-    PORT_TYPES,
     InstanceConfig,
     create_bootstrap_env,
     get_instance_config,
@@ -21,6 +20,10 @@ from jiuwenswarm.instance_manager import (
     validate_instance_name,
 )
 from jiuwenswarm.instance_manager.yaml import load_instances_yaml, save_instances_yaml
+
+
+# GOD only starts the four services below. Office TLS is optional in v0.2.10.
+PORT_TYPES = ("agent_server", "web", "gateway", "frontend")
 
 
 def legacy_registry() -> tuple[Path, dict]:
@@ -50,6 +53,8 @@ def configure(name: str, language: str, ports: dict[str, int]) -> Path:
     else:
         workspace = existing.workspace
 
+    if existing is not None:
+        ports = {**existing.ports, **ports}
     config = InstanceConfig(name, workspace, ports)
     agent_root = config.workspace / "agent"
     legacy_agent = agent_root / "jiuwenclaw_workspace"

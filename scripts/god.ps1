@@ -130,7 +130,9 @@ function Remove-ProcessEnv {
 
 function Refresh-ConfigFromEnv {
   $script:BackendRoot = Get-EnvValue "BACKEND_ROOT" (Join-Path $script:RootDir "agentsociety")
-  $script:RuntimeRoot = Get-EnvValue "RUNTIME_ROOT" (Join-Path $script:RootDir "jiuwenclaw")
+  $pin = Get-Content -LiteralPath (Join-Path $PSScriptRoot "jiuwen-runtime.sha256") -TotalCount 1
+  $script:ManagedRuntime = Join-Path $script:StateDir ("jiuwen-" + $pin.Substring(0, 12))
+  $script:RuntimeRoot = Get-EnvValue "RUNTIME_ROOT" $script:ManagedRuntime
   $script:LiveWorkspacePath = Get-EnvValue "LIVE_WORKSPACE_PATH" (Join-Path $script:BackendRoot "quick_experiments")
 
   $script:RuntimeInstance = Get-EnvValue "RUNTIME_INSTANCE" "god-town"
@@ -984,9 +986,7 @@ function Reset-Factory {
   Remove-PathSafe $script:EnvFile ".env"
   Remove-PathSafe $script:StateDir "state and logs"
   Remove-PathSafe (Join-Path $script:BackendRoot ".venv") "backend virtualenv"
-  Remove-PathSafe (Join-Path $script:RuntimeRoot ".venv") "runtime virtualenv"
   Remove-PathSafe (Join-PathMany $script:BackendRoot "frontend" "node_modules") "frontend dependencies"
-  Remove-PathSafe (Join-PathMany $script:RuntimeRoot "jiuwenswarm" "channels" "web" "frontend" "node_modules") "runtime UI dependencies"
   Write-GodLog "Factory reset complete."
 }
 
@@ -1109,6 +1109,10 @@ function Setup-Dependencies {
     return
   }
 
+  if ($script:RuntimeRoot -eq $script:ManagedRuntime) {
+    $python = Join-PathMany $script:BackendRoot ".venv" "Scripts" "python.exe"
+    Invoke-CheckedCommand -FilePath $python -Arguments @((Join-Path $PSScriptRoot "god_runtime.py")) -WorkingDirectory $script:RootDir
+  }
   Write-GodLog "Syncing agent runtime Python dependencies"
   Invoke-CheckedCommand -FilePath $uv -Arguments @("sync", "--locked", "--managed-python") -WorkingDirectory $script:RuntimeRoot
 
@@ -1197,6 +1201,7 @@ function Start-Runtime {
   $runtimeCmd = @(
     "`$ErrorActionPreference = 'Stop'",
     "Set-Location $(Quote-PSLiteral $script:RuntimeRoot)",
+    "`$env:GOD_JIUWEN_LOCAL_MEMORY = '1'",
     (Get-DetachedNativeExecLine -FilePath $uv -ArgumentExpression "run --locked jiuwenswarm-start $(Quote-PSLiteral $script:RuntimeMode) --name $(Quote-PSLiteral $script:RuntimeInstance)" -LogPath $script:RuntimeLog)
   ) -join "; "
   Start-DetachedService -SessionName $script:RuntimeInstance -PidFile $script:RuntimePidFile -Command $runtimeCmd -LogPath $script:RuntimeLog

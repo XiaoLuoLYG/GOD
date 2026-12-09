@@ -131,7 +131,7 @@ cd GOD
 
 Windows PowerShell：进入仓库根目录后运行 `.\scripts\god.cmd start`。
 
-首次启动会自动装好依赖，打开 **浏览器中的实验配置向导**，然后等你填完。你不用手改 `.env`，也不用记命令行参数。
+首次启动会自动安装依赖并打开**实验配置向导**。选择居民后端，测试连接，就能启动内置实验。首次用到九问时，GOD 会自动下载并校验 JiuwenSwarm。只用 Codex 或 OpenAI 兼容 API 的实验会跳过这一步。
 
 <p align="center">
   <img src="docs/assets/screenshots/02-setup-wizard-zh.png" alt="GOD 实验配置向导" width="100%" />
@@ -364,7 +364,7 @@ uv run python scripts/validate_map_package.py custom/maps/<map_id>
 GOD 构建在开源研究和开源代码之上。仓库内集成了两份精简过的上游代码：
 
 - [AgentSociety](https://github.com/tsinghua-fib-lab/AgentSociety)：大规模 generative-agent 模拟框架。
-- [JiuwenClaw](https://github.com/openJiuwen-ai/jiuwenclaw)：进程外 Agent runtime。
+- [JiuwenSwarm](https://github.com/openJiuwen-ai/jiuwenswarm)：进程外 Agent runtime。
 
 同时受 [Generative Agents](https://arxiv.org/abs/2304.03442) 与 [OASIS](https://github.com/camel-ai/oasis) 启发。
 

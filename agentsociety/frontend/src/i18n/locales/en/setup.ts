@@ -44,7 +44,7 @@ export default {
         residentRuntime: 'Default resident runtime',
         jiuwenRuntime: 'JiuwenSwarm (default)',
         apiRuntime: 'OpenAI-compatible API',
-        jiuwenRuntimeHelp: 'Included with GOD. The launcher sets it up on first use. Enter the model service details below.',
+        jiuwenRuntimeHelp: 'Enter the model settings below. GOD downloads and verifies JiuwenSwarm on first use, then reuses it.',
         apiRuntimeHelp: 'Connect directly to the model service below. You only need its endpoint, model name, and key.',
         installCodex: 'Install Codex CLI',
         codexFallback: 'You can also select JiuwenSwarm or OpenAI-compatible API and continue.',

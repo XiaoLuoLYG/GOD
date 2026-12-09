@@ -6,7 +6,9 @@ ENV_FILE="${GOD_ENV_FILE:-$ROOT_DIR/.env}"
 
 # Internal monorepo layout. Hidden from the outward-facing config surface.
 BACKEND_ROOT="${BACKEND_ROOT:-$ROOT_DIR/agentsociety}"
-RUNTIME_ROOT="${RUNTIME_ROOT:-$ROOT_DIR/jiuwenclaw}"
+read -r runtime_sha _ < "$ROOT_DIR/scripts/jiuwen-runtime.sha256"
+MANAGED_RUNTIME="$ROOT_DIR/.god/jiuwen-${runtime_sha:0:12}"
+RUNTIME_ROOT="${RUNTIME_ROOT:-$MANAGED_RUNTIME}"
 GOD_EXPERIMENT_WAS_EXPLICIT="${GOD_EXPERIMENT+x}"
 GOD_EXPERIMENT_RUN_WAS_EXPLICIT="${GOD_EXPERIMENT_RUN+x}"
 GOD_HYPOTHESIS_ID_WAS_EXPLICIT="${GOD_HYPOTHESIS_ID+x}"
@@ -729,9 +731,7 @@ factory_reset() {
   remove_path "$ENV_FILE" ".env"
   remove_path "$STATE_DIR" "state and logs"
   remove_path "$BACKEND_ROOT/.venv" "backend virtualenv"
-  remove_path "$RUNTIME_ROOT/.venv" "runtime virtualenv"
   remove_path "$BACKEND_ROOT/frontend/node_modules" "frontend dependencies"
-  remove_path "$RUNTIME_ROOT/jiuwenswarm/channels/web/frontend/node_modules" "runtime UI dependencies"
 
   find "$ROOT_DIR" -maxdepth 5 \( -name .pytest_cache -o -name .ruff_cache -o -name __pycache__ \) -type d -prune -exec rm -rf {} + 2>/dev/null || true
 
@@ -759,6 +759,9 @@ setup_deps() {
 
   [[ "$runtime_required" == "1" ]] || return 0
 
+  if [[ "$RUNTIME_ROOT" == "$MANAGED_RUNTIME" ]]; then
+    "$BACKEND_ROOT/.venv/bin/python" "$ROOT_DIR/scripts/god_runtime.py"
+  fi
   log "Syncing agent runtime Python dependencies"
   (cd "$RUNTIME_ROOT" && uv sync --locked --quiet)
 
@@ -837,7 +840,7 @@ start_runtime() {
   : > "$LOG_DIR/runtime.log"
   local runtime_cmd
   runtime_cmd="cd $(shell_quote "$RUNTIME_ROOT")"
-  runtime_cmd+=" && exec uv run --locked jiuwenswarm-start $(shell_quote "$RUNTIME_MODE") --name $(shell_quote "$RUNTIME_INSTANCE") >> $(shell_quote "$LOG_DIR/runtime.log") 2>&1"
+  runtime_cmd+=" && exec env GOD_JIUWEN_LOCAL_MEMORY=1 uv run --locked jiuwenswarm-start $(shell_quote "$RUNTIME_MODE") --name $(shell_quote "$RUNTIME_INSTANCE") >> $(shell_quote "$LOG_DIR/runtime.log") 2>&1"
   start_detached_service "$RUNTIME_INSTANCE" "$RUNTIME_PID_FILE" "$runtime_cmd"
 
   wait_for_port "$RUNTIME_AGENT_PORT" "Agent runtime" 180 "$RUNTIME_PID_FILE" RUNTIME_AGENT_PORT

@@ -132,7 +132,7 @@ cd GOD
 
 Windows PowerShell: from the repo root, run `.\scripts\god.cmd start`.
 
-On the first run the script installs everything, opens a **browser-based setup wizard**, and waits for you to finish. You never have to edit `.env` or pass command-line flags by hand.
+The first run opens the **Setup Wizard**. Choose a resident backend, test the connection and start a built-in experiment. If a resident uses JiuwenSwarm, GOD downloads and verifies it once. Experiments that only use Codex or an OpenAI-compatible API skip this download.
 
 <p align="center">
   <img src="docs/assets/screenshots/02-setup-wizard-en.png" alt="GOD setup wizard" width="100%" />
@@ -367,7 +367,7 @@ Full guide: **[CONTRIBUTING.md →](CONTRIBUTING.md)** covers branching, the PR 
 GOD builds on open research and open-source work. It bundles two trimmed upstream checkouts:
 
 - [AgentSociety](https://github.com/tsinghua-fib-lab/AgentSociety): large-scale generative-agent simulation framework.
-- [JiuwenClaw](https://github.com/openJiuwen-ai/jiuwenclaw): out-of-process agent runtime.
+- [JiuwenSwarm](https://github.com/openJiuwen-ai/jiuwenswarm): out-of-process agent runtime.
 
 And takes inspiration from [Generative Agents](https://arxiv.org/abs/2304.03442) and [OASIS](https://github.com/camel-ai/oasis).
 
