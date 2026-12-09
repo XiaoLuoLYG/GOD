@@ -13,6 +13,38 @@ import tempfile
 import time
 
 
+def check_frontend_install(root: Path, frontend: Path) -> None:
+    modules = frontend / "node_modules"
+    modules.mkdir(parents=True)  # A previous npm install stopped before linking Vite.
+    tool = frontend / "local-vite"
+    tool.mkdir()
+    (tool / "package.json").write_text('{"name":"vite","version":"1.0.0","bin":"vite.js"}')
+    (tool / "vite.js").write_text("#!/usr/bin/env node\n")
+    (tool / "vite.js").chmod(0o755)
+    (frontend / "package.json").write_text(json.dumps({
+        "name": "launcher-fixture", "version": "1.0.0", "devDependencies": {"vite": "file:local-vite"},
+    }))
+    env = dict(os.environ, NODE_ENV="production", npm_config_offline="true", GOD_FORCE_SETUP="0")
+    npm = "npm.cmd" if os.name == "nt" else "npm"
+    subprocess.run([npm, "install", "--package-lock-only", "--no-audit", "--no-fund"],
+                   cwd=frontend, env=env, check=True, capture_output=True, timeout=30)
+    setup = ["node", str(root / "scripts" / "god_frontend_deps.mjs"), "control-room"]
+
+    def install() -> None:
+        subprocess.run(setup, cwd=frontend, env=env, check=True, timeout=30)
+
+    install()
+    assert (modules / ".bin" / ("vite.cmd" if os.name == "nt" else "vite")).is_file()
+    marker = modules / "fixture-marker"
+    marker.touch()
+    install()
+    assert marker.exists(), "startup reinstalled a complete and current frontend"
+    lock = frontend / "package-lock.json"
+    lock.write_bytes(lock.read_bytes() + b"\n")
+    install()
+    assert not marker.exists(), "startup reused dependencies from the previous lockfile"
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     windows = os.name == "nt"
@@ -22,6 +54,7 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="god launcher ") as directory:
         fixture = Path(directory).resolve()
+        check_frontend_install(root, fixture / "frontend")
         scripts = fixture / "scripts"
         scripts.mkdir()
         for name in ("god.sh", "god.ps1", "god.cmd"):
@@ -67,6 +100,13 @@ def main() -> None:
                     [*command, action], cwd=fixture, env=dict(env, GOD_SKIP_SETUP=str(int(skip_setup))), capture_output=True,
                     text=True, errors="replace", timeout=30,
                 )
+
+            first_env = fixture / "first.env"
+            (fixture / ".env.example").write_text("GOD_BACKEND_PORT=8001\nGOD_FRONTEND_PORT=5174\n")
+            subprocess.run([*command, "setup"], cwd=fixture, check=True, capture_output=True, timeout=30,
+                           env=dict(env, **ports, GOD_ENV_FILE=str(first_env)))
+            saved = first_env.read_text(encoding="utf-8-sig").splitlines()
+            assert all(f"{key}={ports[key]}" in saved for key in ("GOD_BACKEND_PORT", "GOD_FRONTEND_PORT"))
 
             stopped = run("stop")
             assert stopped.returncode == 0, stopped.stderr
