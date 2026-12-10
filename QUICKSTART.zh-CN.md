@@ -114,7 +114,7 @@ http://127.0.0.1:5174/pixel-replay/god_town/1
 
 ```json
 {
-  "agent_backend": {"type": "jev", "ask_backend": "openai_compat"}
+  "agent_backend": {"type": "kev"}
 }
 ```
 
@@ -124,9 +124,12 @@ http://127.0.0.1:5174/pixel-replay/god_town/1
 | `codex` | 本机 Codex 登录 | 独立的居民会话，接收世界消息、干预和点名 Ask |
 | `openai_compat` | `GOD_LLM_API_BASE`、`GOD_LLM_API_KEY`、`GOD_LLM_MODEL` | 技能选择和 Ask |
 | `command` | `GOD_AGENT_COMMANDS`，用 JSON 对象把命令配置名映射到参数数组 | 技能选择和 Ask |
+| `kev` | `GOD_KEV_URL`，服务启用鉴权时填写 `GOD_KEV_KEY` | 每个居民结合个人目标、收件箱和行动回执，决定等待、联络谁、前往何处或请求规划 |
 | `jev` | `TYPESAFE_API_KEY` | 技能选择 |
 | `decision_api` | 兼容 System One 的 `GOD_DECISION_API_URL`、`GOD_DECISION_API_KEY`、`GOD_DECISION_MODEL` | 技能选择 |
 | `openai_decisions` | 官方接口用 `OPENAI_API_KEY`，兼容接口用 `GOD_OPENAI_DECISIONS_URL` 和 `GOD_OPENAI_DECISIONS_API_KEY` | 技能选择 |
+
+读书会换场地的示例使用开源 Kev-0.8B。服务可以部署在任意一台有 Docker 的 Linux CPU 主机上。四个居民共享权重，各自保存收件箱和决策历史。可在实验或居民配置中加入 `"planner":"openai_compat"`，让 Kev 在缺少合适行动时调用现有的大模型。参见[部署与五轮实验](deploy/kev/README.md)。
 
 只做决策的后端从已挂载且没有必填参数的技能里选。可以通过 `ask_backend` 或本机的 `GOD_AGENT_ASK_BACKEND` 单独指定问答后端。GOD 执行技能，并在运行记录中保存 `decision_backend` 和是否触发后备选择。
 

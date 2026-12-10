@@ -44,7 +44,18 @@ def main() -> int:
     observation = observation_from(args)
     spec = load_local_skill_spec(SKILL_DIR)
     messages = recent_external_messages(args, observation)
-    if messages:
+    requested = skill_args_from(args)
+    if "receiver_id" in requested:
+        receiver = requested["receiver_id"]
+        content = requested.get("content")
+        nearby = {p.get("agent_id") for p in observation.get("nearby_agents", []) if isinstance(p, dict)}
+        if type(receiver) is not int or receiver not in nearby or not isinstance(content, str) or not content.strip():
+            raise ValueError("direct message requires a nearby recipient and message text")
+        result = build_skill_result(
+            skill_id=SKILL_ID, summary="向指定居民传递消息", reason="本轮行动指定了收件人和内容。",
+            speech_effect={"type": "direct_message", "receiver_id": receiver, "content": content.strip()},
+        )
+    elif messages:
         last = messages[-1]
         reply = build_reply(args, last, spec)
         if last.get("group_id") is not None:

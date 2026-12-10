@@ -1,7 +1,7 @@
 {
   "skill_id": "social.reply",
   "name": "Social Reply",
-  "description": "Reply to a recent direct or group message without inventing unrelated movement.",
+  "description": "Send a specific nearby resident a message or reply to a recent conversation.",
   "shared": true,
   "effects": [
     "set_state",
@@ -22,6 +22,14 @@
   ],
   "args_schema": {
     "type": "object",
-    "additionalProperties": true
+    "additionalProperties": true,
+    "properties": {
+      "receiver_id": {
+        "type": "integer"
+      },
+      "content": {
+        "type": "string"
+      }
+    }
   }
 }

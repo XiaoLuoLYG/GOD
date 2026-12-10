@@ -1,0 +1,172 @@
+"""Exercise the Kev action loop against the real town and independent model transports."""
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import anyio
+import pytest
+
+from agentsociety2.agent.brains import kev, openai_compat
+from agentsociety2.agent.brains.base import BrainContext, SkillChoiceRequest
+from test_agent_brains import _agent
+from test_pixel_town_social_env import PixelTownSocialEnv
+
+
+WORKSPACE = Path(__file__).resolve().parents[3]
+SCENE = WORKSPACE / "quick_experiments/hypothesis_kev_reading_club/experiment_1/init/init_config.json"
+START = datetime(2026, 12, 10, 14, 45, tzinfo=timezone(timedelta(hours=8)))
+
+
+def _answer(key):
+    return {"model": "kev-0.8b", "answers": {"action": {"type": "choice", "choice": key, "confidence": 0.85}}}
+
+
+def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path, monkeypatch):
+    requests = []
+
+    async def choose(_url, _key, payload, timeout_s):
+        state, options = payload["state"], payload["questions"]["action"]["criteria"]
+        requests.append((state, options))
+        if "commitment_0" in options:
+            return _answer("commitment_0")
+        if "commitment_1" in options:
+            return _answer("commitment_1")
+        if state["resident"]["name"] == "小林" and state["inbox"] and not state["moving_to"]:
+            return _answer("move_library" if "move_library" in options else "continue")
+        return _answer("continue")
+
+    monkeypatch.setattr(kev, "post_json", choose)
+
+    async def run():
+        config = json.loads(SCENE.read_text())
+        env = PixelTownSocialEnv(**config["env_modules"][0]["kwargs"])
+        await env.init(START)
+        host = SimpleNamespace(run_dir=tmp_path, env_modules=[env])
+        agents = [_agent(**row["kwargs"], agent_backend=config["agent_backend"]) for row in config["agents"]]
+        for agent in agents:
+            await agent.init(host)
+        organizer, keeper, reader, passerby = agents
+        for agent in [reader, passerby, organizer, keeper, organizer]:
+            await agent.step(60, START)
+        # The direct message was committed by the environment before removing the task.
+        assert [m["content"] for m in (await env.observe_agent_with_inbox(3))["inbox_messages"]] == ["三点读书会已确定改在图书馆举行。"]
+        assert (await env.observe_agent_with_inbox(4))["inbox_messages"] == []
+        assert organizer._brain.calls == {"kev": 2, "llm": 0}
+        saved = await organizer.dump()
+        restored = _agent(**config["agents"][0]["kwargs"], agent_backend=config["agent_backend"])
+        await restored.init(host)
+        await restored.load(saved)
+        await restored.step(60, START + timedelta(minutes=1))
+        assert not any(k.startswith("commitment_") for k in requests[-1][1])
+        assert restored._brain.calls == {"kev": 3, "llm": 0}
+        await reader.step(60, START + timedelta(minutes=1))
+        assert reader._last_environment_effects[0]["request"]["location_id"] == "library"
+        assert reader._last_environment_effects[0]["result"]["ok"]
+        assert requests[0][0]["inbox"] == []
+        assert requests[1][0]["inbox"] == []
+        assert "三点读书会已确定改在图书馆举行。" not in json.dumps(requests[:2], ensure_ascii=False)
+        assert restored._last_activated_skills == set()
+        for agent in [*agents, restored]:
+            await agent.close()
+        await env.close()
+
+    anyio.run(run)
+
+
+def _request():
+    return SkillChoiceRequest(60, START, {"goal": "记录约定"}, {}, [], "", [{"name": "memory.record"}], ["memory.record"])
+
+
+def test_explicit_planner_counts_real_requests_including_correction(monkeypatch):
+    requests = []
+
+    async def choose(_url, _key, payload, timeout_s):
+        assert "plan" in payload["questions"]["action"]["criteria"]
+        return _answer("plan")
+
+    async def completion(url, key, payload, timeout_s):
+        requests.append(payload)
+        skill = "unmounted" if len(requests) == 1 else "memory.record"
+        return {"choices": [{"message": {"content": json.dumps({"selected_skill_id": skill, "args": {"content": "约定"}})}}]}
+
+    monkeypatch.setenv("GOD_LLM_API_KEY", "test")
+    monkeypatch.setenv("GOD_LLM_MODEL", "fixture")
+    monkeypatch.setattr(kev, "post_json", choose)
+    monkeypatch.setattr(openai_compat, "_post_json", completion)
+    brain = kev.KevBrain({"planner": "openai_compat"})
+    result = anyio.run(brain.choose_skill, _request())
+    assert result.selected_skill_id == "memory.record"
+    assert result.action_decision["route"] == "planner"
+    assert result.action_decision["llm_requests"] == len(requests) == 2
+    assert result.action_decision["kev_requests"] == 1
+
+
+@pytest.mark.parametrize("failure", ["offline", "unknown_choice"])
+def test_failed_kev_turn_never_sends_to_a_planner_or_executes_an_arbitrary_skill(monkeypatch, failure):
+    async def choose(*args, **kwargs):
+        if failure == "offline":
+            raise RuntimeError("offline")
+        return _answer("unknown")
+
+    monkeypatch.setattr(kev, "post_json", choose)
+    result = anyio.run(kev.KevBrain({"planner": "openai_compat"}).choose_skill, _request())
+    assert result.selected_skill_id == ""
+    assert result.action_decision["route"] == "kev_error"
+    assert result.action_decision["llm_requests"] == 0
+
+
+def test_failed_delivery_stays_pending_and_is_private_to_one_resident():
+    brain = kev.KevBrain()
+    ctx = BrainContext(1, None, None)
+    anyio.run(brain.start, ctx)
+    req = _request()
+    req.profile = {"commitments": [{"to": 7, "message": "集合地点改了"}]}
+    req.catalog = [{"name": "social.reply"}]
+    req.mounted_skill_ids = ["social.reply"]
+    req.observation = {"nearby_agents": [{"agent_id": 7, "name": "小林"}]}
+    action = kev._action_menu(req, {}, False)["commitment_0"]
+    decision = {"selected_skill_id": action.skill, "args": action.args, "action_decision": {
+        "id": "commitment_0", "label": action.label, "kev_requests": 1, "llm_requests": 0}}
+    brain.record_action_result(decision, [{"effect": "speech_effect", "result": {"ok": False, "error": "receiver_not_nearby"}}], False)
+    assert "commitment_0" in kev._action_menu(req, brain.delivered, False)
+    brain.record_action_result(decision, [{"effect": "speech_effect", "result": {"ok": True, "receiver_id": 7, "content": action.args["content"]}}], True)
+    assert "commitment_0" not in kev._action_menu(req, brain.delivered, False)
+    assert kev.KevBrain().delivered == {}
+
+
+def test_each_role_can_select_its_own_server_and_only_sends_private_state(monkeypatch):
+    sent = []
+
+    async def transport(url, key, payload, timeout_s):
+        sent.append((url, key, payload))
+        return _answer("continue")
+
+    monkeypatch.setenv("GOD_KEV_ORGANIZER_URL", "http://role-service:8009/v1/systemone")
+    monkeypatch.setenv("GOD_KEV_ORGANIZER_KEY", "fixture")
+    monkeypatch.setattr(kev, "post_json", transport)
+    req = _request()
+    req.observation = {"latest_event": "另一位居民收到了一份私信", "inbox_messages": []}
+    result = anyio.run(kev.KevBrain({"server": "organizer"}).choose_skill, req)
+    url, key, payload = sent[0]
+    assert url == "http://role-service:8009/v1/systemone" and key == "fixture"
+    assert payload["model"] == "kev-latest"
+    assert "另一位居民" not in json.dumps(payload, ensure_ascii=False)
+    assert json.loads(result.prompt)["state"] == payload["state"]
+
+
+def test_only_direct_town_runs_can_start_without_a_general_model_key(tmp_path, monkeypatch):
+    from agentsociety2.society.cli import ExperimentRunner
+    from agentsociety2.society.models import AskStep, InitConfig, StepsConfig
+
+    runner = ExperimentRunner(tmp_path)
+    cfg = InitConfig.model_validate_json(SCENE.read_text())
+    steps = runner._load_steps(SCENE.with_name("steps.yaml"))
+    monkeypatch.delenv("AGENTSOCIETY_LLM_API_KEY", raising=False)
+    runner._validate_environment(cfg, steps)
+    with pytest.raises(SystemExit):
+        runner._validate_environment(cfg, StepsConfig(start_t=steps.start_t, steps=[AskStep(question="大家在哪里？")]))
+    cfg.agents[-1].kwargs["brain"] = {"type": "openai_compat"}
+    with pytest.raises(SystemExit):
+        runner._validate_environment(cfg, steps)

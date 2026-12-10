@@ -36,6 +36,10 @@ class OpenAICompatBrain(AgentBrain):
     name = "openai_compat"
     capabilities = frozenset({"choose_skill", "ask"})
 
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
+        super().__init__(config)
+        self.completion_requests = 0
+
     async def choose_skill(self, req: SkillChoiceRequest) -> SkillDecision:
         started = time.perf_counter()
         raw, usage = await self._complete(req.prompt)
@@ -75,6 +79,7 @@ class OpenAICompatBrain(AgentBrain):
         settings = self._settings()
         if not settings.api_key or not settings.model:
             raise RuntimeError("openai_compat requires GOD_LLM_API_KEY and GOD_LLM_MODEL")
+        self.completion_requests += 1
         body = await _post_json(
             chat_completion_url(settings.api_base),
             settings.api_key,

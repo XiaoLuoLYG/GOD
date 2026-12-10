@@ -50,6 +50,7 @@ agentsociety/quick_experiments/**/run_stuck*/
 agentsociety/quick_experiments/**/run_launcher.log
 agentsociety/quick_experiments/**/.runtime/
 agentsociety/quick_experiments/hypothesis_*/
+!agentsociety/quick_experiments/hypothesis_kev_reading_club/
 !agentsociety/quick_experiments/hypothesis_god_town/
 !agentsociety/quick_experiments/hypothesis_god_town/**
 !agentsociety/quick_experiments/hypothesis_pku_trump_visit/

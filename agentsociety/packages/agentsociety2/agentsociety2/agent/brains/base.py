@@ -53,6 +53,7 @@ class SkillDecision:
     prompt: str | None = None
     usage: dict[str, Any] | None = None
     latency_ms: float | None = None
+    action_decision: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         result = {
@@ -61,7 +62,7 @@ class SkillDecision:
             "reason": self.reason,
             "public_summary": self.public_summary,
         }
-        for name in ("confidence", "usage", "latency_ms"):
+        for name in ("confidence", "usage", "latency_ms", "action_decision"):
             value = getattr(self, name)
             if value is not None:
                 result[name] = value
@@ -136,6 +137,9 @@ class AgentBrain:
 
     async def ask(self, req: AskRequest) -> str:
         raise NotImplementedError(f"{self.name} does not support Ask")
+
+    def record_action_result(self, decision: dict[str, Any], effects: list[dict[str, Any]], ok: bool) -> None:
+        """Observe the outcome after GOD has applied a concrete action."""
 
     async def close(self) -> None:
         return None

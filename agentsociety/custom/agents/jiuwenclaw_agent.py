@@ -516,7 +516,7 @@ Initialization example:
 
     async def _observe_environment(self, *, include_inbox: bool | None = None) -> Any:
         if include_inbox is None:
-            include_inbox = self.uses_resident_session
+            include_inbox = self.uses_resident_session or "resident_actions" in self._brain.capabilities
         social_env = self._find_social_environment()
         observe_with_inbox = getattr(social_env, "observe_agent_with_inbox", None)
         if include_inbox and callable(observe_with_inbox):
@@ -526,6 +526,8 @@ Initialization example:
                 return await social_env.observe_agent(self.id)
             except Exception:
                 pass
+        if "resident_actions" in self._brain.capabilities:
+            return {"observation_error": "Resident observation is unavailable"}
         try:
             _, observation = await self.ask_env(
                 {"variables": {}},
@@ -612,6 +614,19 @@ Initialization example:
             broadcast_result=broadcast_result,
         )
         selected_skill_id = str(decision.get("selected_skill_id") or "").strip()
+        action = decision.get("action_decision")
+        if action and action["id"] == "continue" and not selected_skill_id:
+            decision["decision_backend"] = self._brain.name
+            ok = "error" not in action
+            self._brain.record_action_result(decision, [], ok)
+            self._last_skill_decision = dict(decision)
+            entry = {"tick": tick, "time": t.isoformat(), "tool": "continue", "decision": decision,
+                     "result": {"ok": ok}, "environment_effects": []}
+            self._last_skill_results = [entry]
+            self._skill_runtime.append_tool_log(entry)
+            return {"ok": ok, "public_summary": decision["public_summary"], "mounted_skill_ids": mounted,
+                    "activated_skills": [], "last_skill_decision": decision, "environment_effects": [],
+                    "skill_results": [entry]}
         if selected_skill_id not in mounted:
             decision = self._fallback_skill_decision(
                 mounted_skill_ids=mounted,
@@ -662,6 +677,13 @@ Initialization example:
         )
         skill_result["validation"] = validation
         environment_effects = await self._apply_skill_result(skill_result, validation)
+        ok = bool(raw_result.get("ok")) and not validation.get("errors")
+        if action:
+            ok = bool(ok) and all(
+                isinstance(effect.get("result"), dict) and effect["result"].get("ok") is True
+                for effect in environment_effects
+            )
+            self._brain.record_action_result(decision, environment_effects, ok)
         self._last_skill_result = dict(skill_result)
         self._last_environment_effects = list(environment_effects)
         self._last_action_proposal = self._legacy_action_from_skill_result(skill_result)
@@ -684,7 +706,7 @@ Initialization example:
             or f"{self.name} 执行了{self._skill_label(selected_skill_id)}。"
         )
         return {
-            "ok": bool(raw_result.get("ok")) and not validation.get("errors"),
+            "ok": ok,
             "public_summary": public_summary,
             "mounted_skill_ids": mounted,
             "selected_skills": mounted,
@@ -706,7 +728,7 @@ Initialization example:
         pending_interventions: list[str],
         broadcast_result: str,
     ) -> dict[str, Any]:
-        if not mounted_skill_ids:
+        if not mounted_skill_ids and "resident_actions" not in self._brain.capabilities:
             return self._fallback_skill_decision(
                 mounted_skill_ids=[],
                 observation=observation,
@@ -745,7 +767,7 @@ Initialization example:
             self._last_response = raw
             self._append_thread_message("user", outcome.prompt or request.prompt, tick=tick, t=t)
             self._append_thread_message("assistant", raw, tick=tick, t=t)
-            if outcome.selected_skill_id:
+            if outcome.selected_skill_id or outcome.action_decision:
                 return decision
             return self._fallback_skill_decision(
                 mounted_skill_ids=mounted_skill_ids,
@@ -1375,6 +1397,8 @@ Initialization example:
         except Exception as exc:
             return f"动作执行失败：{exc}"
 
+        if "resident_actions" in self._brain.capabilities:
+            return json.dumps({"ok": False, "error": "world action unavailable"})
         instruction = str(proposal.get("environment_instruction") or "").strip()
         if not instruction:
             instruction = f"请执行这个 AgentSociety 动作提案：{json.dumps(proposal, ensure_ascii=False)}"
@@ -1414,6 +1438,8 @@ Initialization example:
             except Exception as exc:
                 return f"步骤提示前发送紧急通知失败：{exc}"
 
+        if "resident_actions" in self._brain.capabilities:
+            return "当前环境没有可用的广播操作。"
         try:
             _, env_result = await self.ask_env(
                 {"variables": {}},

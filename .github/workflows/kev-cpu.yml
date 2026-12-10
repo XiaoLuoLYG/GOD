@@ -1,0 +1,58 @@
+name: Kev CPU integration
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'deploy/kev/**'
+      - '.github/workflows/kev-cpu.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  reading-club:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOD_KEV_URL: http://127.0.0.1:8009/v1/systemone
+      SCENE: quick_experiments/hypothesis_kev_reading_club/experiment_1
+      LITELLM_LOCAL_MODEL_COST_MAP: 'true'
+      PYTHON_DOTENV_DISABLED: '1'
+      UV_NO_CACHE: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+          python-version: '3.11'
+      - name: Start Kev 0.8B on the runner CPU
+        run: docker compose -f deploy/kev/compose.yaml up --build -d
+      - name: Install the GOD runtime
+        working-directory: agentsociety
+        run: |
+          uv venv --python 3.11
+          uv pip install --torch-backend cpu ./packages/agentsociety2
+      - name: Check the loaded checkpoint
+        run: |
+          curl --fail --retry 60 --retry-all-errors --retry-delay 5 http://127.0.0.1:8009/v1/models -o "$RUNNER_TEMP/kev-model.json"
+          jq -e 'any(.models[]; .run == "jaredpalmer/kev-0.8b@v1.0" and .device == "cpu")' "$RUNNER_TEMP/kev-model.json"
+      - name: Run the four residents and collect their decisions
+        working-directory: agentsociety
+        run: |
+          .venv/bin/python -m agentsociety2.society.cli --config "$SCENE/init/init_config.json" --steps "$SCENE/init/steps.yaml" --run-dir "$SCENE/run"
+          python "$SCENE/report.py" "$SCENE/run" | tee "$RUNNER_TEMP/kev-decisions.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kev-reading-club
+          path: |
+            ${{ runner.temp }}/kev-model.json
+            ${{ runner.temp }}/kev-decisions.json
+      - name: Collect startup logs and stop this integration service
+        if: always()
+        run: |
+          docker compose -f deploy/kev/compose.yaml logs --tail 30
+          docker compose -f deploy/kev/compose.yaml down --volumes

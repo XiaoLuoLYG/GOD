@@ -1,6 +1,6 @@
 ---
 name: social.reply
-description: Reply to a recent direct or group message without inventing unrelated movement.
+description: Send a specific nearby resident a message or reply to a recent conversation.
 script: scripts/run_skill.py
 shared: true
 effects:
@@ -8,7 +8,7 @@ effects:
   - direct_message
   - group_message
   - remember
-args_schema: {"type":"object","additionalProperties":true}
+args_schema: {"type":"object","properties":{"receiver_id":{"type":"integer"},"content":{"type":"string"}},"additionalProperties":true}
 trigger_examples:
   - another agent or user has sent a message that deserves a response
 outputs:
