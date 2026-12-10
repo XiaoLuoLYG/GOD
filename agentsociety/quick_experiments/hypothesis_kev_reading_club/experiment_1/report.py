@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import os
+from urllib.request import Request, urlopen
 from collections import Counter
 from pathlib import Path
 
@@ -39,11 +41,47 @@ def report(run_dir: Path) -> dict:
             "started_trips": sorted(movements, key=by_time)}
 
 
+def recheck_planner(run_dir: Path) -> dict:
+    """Offer the planner on identical recorded states, without executing the counterfactual action."""
+    from agentsociety2.agent.brains.kev import PLAN, PLAN_LABEL, WAIT
+
+    url = os.getenv("GOD_KEV_URL", "http://127.0.0.1:8009/v1/systemone")
+    model = os.getenv("GOD_KEV_MODEL", "kev-latest")
+    headers = {"Content-Type": "application/json"}
+    if key := os.getenv("GOD_KEV_KEY"):
+        headers["Authorization"] = f"Bearer {key}"
+    checked = []
+    for log in sorted(run_dir.glob("agents/agent_*/.runtime/logs/thread_messages.jsonl")):
+        resident = int(log.parents[2].name.split("_")[-1])
+        for line in log.read_text(encoding="utf-8").splitlines():
+            message = json.loads(line)
+            if message["role"] != "user":
+                continue
+            payload = json.loads(message["content"])
+            question = payload["questions"]["action"]
+            criteria = question["criteria"]
+            question["criteria"] = {WAIT: criteria.pop(WAIT), PLAN: PLAN_LABEL, **criteria}
+            payload["model"] = model
+            req = Request(url, data=json.dumps(payload).encode(), headers=headers)
+            with urlopen(req, timeout=60) as response:
+                answer = json.load(response)["answers"]["action"]
+            if answer["type"] != "choice" or answer["choice"] not in question["criteria"]:
+                raise ValueError("Invalid Kev choice in planner routing comparison")
+            checked.append({"resident": resident, "time": message["time"], "choice": answer["choice"]})
+    return {"states": len(checked), "planner_choices": sum(item["choice"] == PLAN for item in checked),
+            "choices": checked}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path)
+    parser.add_argument("--recheck-planner", action="store_true",
+                        help="Ask the same Kev service whether it wants a planner on each recorded state")
     args = parser.parse_args()
     results = report(args.run_dir)
-    print(json.dumps(results, ensure_ascii=False, indent=2))
     valid = results["turns_per_resident"] == {1: 5, 2: 5, 3: 5, 4: 5} and results["requests"].get("errors") == 0
+    if args.recheck_planner and valid:
+        results["same_state_planner_probe"] = recheck_planner(args.run_dir)
+        valid = results["same_state_planner_probe"]["states"] == 20
+    print(json.dumps(results, ensure_ascii=False, indent=2))
     raise SystemExit(0 if valid else 1)

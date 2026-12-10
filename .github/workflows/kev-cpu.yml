@@ -34,7 +34,8 @@ jobs:
         working-directory: agentsociety
         run: |
           uv venv --python 3.11
-          uv pip install --torch-backend cpu ./packages/agentsociety2
+          uv export --frozen --no-dev --no-hashes --no-emit-workspace -o "$RUNNER_TEMP/god-constraints.txt" --quiet
+          uv pip install --torch-backend cpu -c "$RUNNER_TEMP/god-constraints.txt" ./packages/agentsociety2
       - name: Check the loaded checkpoint
         run: |
           curl --fail --retry 60 --retry-all-errors --retry-delay 5 http://127.0.0.1:8009/v1/models -o "$RUNNER_TEMP/kev-model.json"
@@ -43,8 +44,8 @@ jobs:
         working-directory: agentsociety
         run: |
           .venv/bin/python -m agentsociety2.society.cli --config "$SCENE/init/init_config.json" --steps "$SCENE/init/steps.yaml" --run-dir "$SCENE/run"
-          python "$SCENE/report.py" "$SCENE/run" | tee "$RUNNER_TEMP/kev-decisions.json"
-      - uses: actions/upload-artifact@v4
+          .venv/bin/python "$SCENE/report.py" "$SCENE/run" --recheck-planner | tee "$RUNNER_TEMP/kev-decisions.json"
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: kev-reading-club

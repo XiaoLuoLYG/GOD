@@ -24,6 +24,7 @@ class Action:
 
 WAIT = "continue"
 PLAN = "plan"
+PLAN_LABEL = "需要采取的下一步不在选项中，请重新规划"
 QUESTION = (
     "What should this resident do next, given their goal, messages and completed actions? "
     "Choose one action. Continue the current activity when waiting makes sense. "
@@ -85,7 +86,7 @@ def _action_menu(req: SkillChoiceRequest, delivered: dict, planner: bool) -> dic
     catalog = {item["name"]: item for item in req.catalog if item.get("name") in req.mounted_skill_ids}
     actions = {WAIT: Action("继续当前安排，或等待新消息")}
     if planner and catalog:
-        actions[PLAN] = Action("需要采取的下一步不在选项中，请重新规划")
+        actions[PLAN] = Action(PLAN_LABEL)
     if "social.reply" in catalog:
         actions.update(_communication_actions(profile, observed, delivered))
     if "map.navigate" in catalog:
