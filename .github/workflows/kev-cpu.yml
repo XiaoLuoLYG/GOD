@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'deploy/kev/**'
+      - 'agentsociety/packages/agentsociety2/agentsociety2/agent/brains/kev.py'
+      - 'agentsociety/quick_experiments/hypothesis_kev_reading_club/experiment_1/**'
       - '.github/workflows/kev-cpu.yml'
 
 permissions:
@@ -45,6 +47,20 @@ jobs:
         run: |
           .venv/bin/python -m agentsociety2.society.cli --config "$SCENE/init/init_config.json" --steps "$SCENE/init/steps.yaml" --run-dir "$SCENE/run"
           .venv/bin/python "$SCENE/report.py" "$SCENE/run" --recheck-planner | tee "$RUNNER_TEMP/kev-decisions.json"
+      - name: Change only the private venue confirmation and replay the five turns
+        working-directory: agentsociety
+        run: |
+          python - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          scene = Path(os.environ["SCENE"])
+          config = json.loads((scene / "init/init_config.json").read_text())
+          manager = next(a for a in config["agents"] if a["agent_id"] == 2)
+          manager["kwargs"]["profile"]["commitments"][0]["message"] = "三点读书会已确定改在柳树市场举行。"
+          (Path(os.environ["RUNNER_TEMP"]) / "alternate-venue.json").write_text(json.dumps(config, ensure_ascii=False))
+          PYTHON
+          .venv/bin/python -m agentsociety2.society.cli --config "$RUNNER_TEMP/alternate-venue.json" --steps "$SCENE/init/steps.yaml" --run-dir "$SCENE/run_alternate"
+          .venv/bin/python "$SCENE/report.py" "$SCENE/run_alternate" | tee "$RUNNER_TEMP/kev-alternate-venue.json"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -52,6 +68,7 @@ jobs:
           path: |
             ${{ runner.temp }}/kev-model.json
             ${{ runner.temp }}/kev-decisions.json
+            ${{ runner.temp }}/kev-alternate-venue.json
       - name: Collect startup logs and stop this integration service
         if: always()
         run: |

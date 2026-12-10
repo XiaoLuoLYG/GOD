@@ -20,15 +20,17 @@ class Action:
     label: str
     skill: str = ""
     args: dict[str, Any] = field(default_factory=dict)
+    evidence: str = ""
 
 
 WAIT = "continue"
 PLAN = "plan"
-PLAN_LABEL = "需要采取的下一步不在选项中，请重新规划"
+PLAN_LABEL = "我有一件现在必须处理的事，现有行动都做不到，需要另拟方案"
 QUESTION = (
-    "What should this resident do next, given their goal, messages and completed actions? "
-    "Choose one action. Continue the current activity when waiting makes sense. "
-    "Request planning only if a necessary next action is missing."
+    "Choose the next action for this resident. Carry out a ready commitment unless their situation "
+    "gives a reason to defer it. Receiving a message does not yet fulfill a promise to tell someone else. "
+    "Use inbox messages in light of the resident's own goal. Continue the current activity when nothing "
+    "is due. Request planning only for work that is necessary now and missing from the available actions."
 )
 
 
@@ -56,16 +58,18 @@ def _communication_actions(profile: dict, observed: dict, delivered: dict) -> di
         if recipient not in nearby or key in delivered:
             continue
         content = task.get("message")
+        evidence = "这是我尚未履行的约定，收件人就在现场。"
         if "after_message_from" in task:
             sender = task["after_message_from"]
             source = next((m for m in reversed(messages) if m.get("sender_id") == sender), None)
             if source is None:
                 continue
             content = content or source.get("content")
+            evidence = f"我已收到{source.get('sender_name') or sender}的消息「{source.get('content')}」，这项约定还没有送达回执。"
         if isinstance(content, str) and content.strip():
             args = {"receiver_id": recipient, "content": content.strip()}
             label = f"{task.get('when') or '履行约定'}，告诉{nearby[recipient]}「{args['content']}」"
-            actions[key] = Action(label, "social.reply", args)
+            actions[key] = Action(label, "social.reply", args, evidence)
 
     if messages:
         latest = messages[-1]
@@ -80,6 +84,17 @@ def _communication_actions(profile: dict, observed: dict, delivered: dict) -> di
     return actions
 
 
+def _location_mentioned(place: dict, messages: list[dict]) -> str:
+    names = [name.casefold() for name in [place.get("name"), *(place.get("aliases") or [])]
+             if isinstance(name, str) and name]
+    for message in reversed(messages[-5:]):
+        content = str(message.get("content") or "")
+        text = content.casefold()
+        if any(text == name or (len(name) > 1 and name in text) for name in names):
+            return f"我收到{message.get('sender_name') or '对方'}的消息「{content}」。"
+    return ""
+
+
 def _action_menu(req: SkillChoiceRequest, delivered: dict, planner: bool) -> dict[str, Action]:
     observed = req.observation if isinstance(req.observation, dict) else {}
     profile = req.profile if isinstance(req.profile, dict) else {}
@@ -89,7 +104,10 @@ def _action_menu(req: SkillChoiceRequest, delivered: dict, planner: bool) -> dic
         actions[PLAN] = Action(PLAN_LABEL)
     if "social.reply" in catalog:
         actions.update(_communication_actions(profile, observed, delivered))
+        if any(key.startswith("commitment_") for key in actions):
+            actions[WAIT] = Action("推迟尚待送达的消息，这一轮继续等待")
     if "map.navigate" in catalog:
+        messages = _messages(observed)
         for place in observed.get("known_locations") or []:
             if not isinstance(place, dict) or not place.get("id"):
                 continue
@@ -98,6 +116,7 @@ def _action_menu(req: SkillChoiceRequest, delivered: dict, planner: bool) -> dic
                 continue
             actions[f"move_{location}"] = Action(
                 f"前往{place.get('name') or location}", "map.navigate", {"location_id": location},
+                _location_mentioned(place, messages),
             )
     for name, item in catalog.items():
         if name in ("map.navigate", "social.reply") or (item.get("args_schema") or {}).get("required"):
@@ -130,7 +149,7 @@ class KevBrain(AgentBrain):
     async def start(self, ctx: BrainContext) -> None:
         self.memory_enabled = ctx.enable_memory
 
-    def _state(self, req: SkillChoiceRequest) -> dict:
+    def _state(self, req: SkillChoiceRequest, menu: dict[str, Action]) -> dict:
         observation = req.observation if isinstance(req.observation, dict) else {}
         profile = req.profile
         if isinstance(profile, dict):
@@ -143,12 +162,16 @@ class KevBrain(AgentBrain):
             "inbox": [{k: m.get(k) for k in ("sender_name", "content", "timestamp")} for m in _messages(observation)[-5:]],
             "instructions_to_me": req.pending_interventions,
             "recent_actions": list(self.history) if self.memory_enabled else [],
+            "ready_commitments": [f"{action.label}。{action.evidence}" for key, action in menu.items()
+                                  if key.startswith("commitment_")],
+            "places_mentioned_to_me": [f"{action.label}。{action.evidence}" for action in menu.values()
+                                       if action.skill == "map.navigate" and action.evidence],
         }
 
     async def choose_skill(self, req: SkillChoiceRequest) -> SkillDecision:
         menu = _action_menu(req, self.delivered, self.planner_enabled)
         options = {key: action.label for key, action in menu.items()}
-        state = self._state(req)
+        state = self._state(req, menu)
         question = {"action": {"type": "choice", "instructions": QUESTION, "criteria": options}}
         trace = {"id": WAIT, "route": "kev", "options": options, "kev_requests": 0, "llm_requests": 0}
         started = time.monotonic()

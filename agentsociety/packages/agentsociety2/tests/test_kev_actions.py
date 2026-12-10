@@ -66,6 +66,9 @@ def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path,
         assert reader._last_environment_effects[0]["result"]["ok"]
         assert requests[0][0]["inbox"] == []
         assert requests[1][0]["inbox"] == []
+        assert requests[0][0]["places_mentioned_to_me"] == []
+        assert any("图书馆" in place for place in requests[-1][0]["places_mentioned_to_me"])
+        assert any("图书馆" in task for task in requests[4][0]["ready_commitments"])
         assert "三点读书会已确定改在图书馆举行。" not in json.dumps(requests[:2], ensure_ascii=False)
         assert restored._last_activated_skills == set()
         for agent in [*agents, restored]:
