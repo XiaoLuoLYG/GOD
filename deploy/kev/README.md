@@ -33,7 +33,7 @@ uv run python "$scene/report.py" "$scene/run"
 
 ## 每人独立决策
 
-每个居民有自己的后端实例、最近六步行动和送达记录，并随模拟存档恢复。实验配置决定共用的后端。单个角色可以在 `kwargs.brain` 设置 `{"type":"kev","server":"organizer"}`，通过 `GOD_KEV_ORGANIZER_URL` 和可选的 `GOD_KEV_ORGANIZER_KEY` 连接单独部署的角色模型。
+有可执行动作时，Kev 在一次推理里同时判断“现在是否需要行动”和“如果行动，做哪一件”。前一个问题选择等待时，居民继续当前活动。每个居民有自己的后端实例、最近六步行动和送达记录，并随模拟存档恢复。实验配置决定共用的后端。单个角色可以在 `kwargs.brain` 设置 `{"type":"kev","server":"organizer"}`，通过 `GOD_KEV_ORGANIZER_URL` 和可选的 `GOD_KEV_ORGANIZER_KEY` 连接单独部署的角色模型。
 
 角色档案中的 `commitments` 定义一次性沟通约定。`to` 指定收件人，`after_message_from` 可以要求先收到某人的消息。`message` 指定要说的内容，省略时转述实际收到的原话。只有收件人在场并且环境确认送达，约定才会标记完成。
 

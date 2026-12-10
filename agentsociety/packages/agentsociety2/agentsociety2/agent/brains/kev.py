@@ -26,12 +26,39 @@ class Action:
 WAIT = "continue"
 PLAN = "plan"
 PLAN_LABEL = "我有一件现在必须处理的事，现有行动都做不到，需要另拟方案"
-QUESTION = (
-    "Choose the next action for this resident. Carry out a ready commitment unless their situation "
-    "gives a reason to defer it. Receiving a message does not yet fulfill a promise to tell someone else. "
-    "Use inbox messages in light of the resident's own goal. Continue the current activity when nothing "
-    "is due. Request planning only for work that is necessary now and missing from the available actions."
-)
+QUESTION = "If acting now, which concrete action best fulfills this resident's own goal and latest information?"
+ACT_NOW = {
+    "type": "noul",
+    "instructions": "Does the resident have something to do now? Check their ready commitments, inbox and goal.",
+    "criteria": {
+        "true": "Act. A pending promise can be fulfilled now, an instruction needs attention, or a message calls for a change.",
+        "false": "Wait. No task is due, needed information is missing, or the resident is already carrying out the plan.",
+    },
+}
+
+
+def decision_questions(options: dict[str, str]) -> dict:
+    """Kev scores both questions in one forward pass over the same personal state."""
+    active = {key: label for key, label in options.items() if key != WAIT}
+    questions = {"action": {"type": "choice", "instructions": QUESTION, "criteria": active or options}}
+    if active:
+        questions["act_now"] = ACT_NOW
+    return questions
+
+
+def selected_action(response: dict, questions: dict) -> str:
+    answers = response["answers"]
+    answer = answers["action"]
+    if answer.get("type") != "choice" or answer.get("choice") not in questions["action"]["criteria"]:
+        raise ValueError("Kev returned an action outside this turn's options")
+    if "act_now" in questions:
+        gate = answers["act_now"]
+        probability = gate.get("noul")
+        if gate.get("type") != "noul" or type(probability) not in (int, float) or not 0 <= probability <= 1:
+            raise ValueError("Kev returned an invalid act-now answer")
+        if probability < 0.5:
+            return WAIT
+    return answer["choice"]
 
 
 def _messages(observation: dict) -> list[dict]:
@@ -104,8 +131,6 @@ def _action_menu(req: SkillChoiceRequest, delivered: dict, planner: bool) -> dic
         actions[PLAN] = Action(PLAN_LABEL)
     if "social.reply" in catalog:
         actions.update(_communication_actions(profile, observed, delivered))
-        if any(key.startswith("commitment_") for key in actions):
-            actions[WAIT] = Action("推迟尚待送达的消息，这一轮继续等待")
     if "map.navigate" in catalog:
         messages = _messages(observed)
         for place in observed.get("known_locations") or []:
@@ -172,7 +197,7 @@ class KevBrain(AgentBrain):
         menu = _action_menu(req, self.delivered, self.planner_enabled)
         options = {key: action.label for key, action in menu.items()}
         state = self._state(req, menu)
-        question = {"action": {"type": "choice", "instructions": QUESTION, "criteria": options}}
+        questions = decision_questions(options)
         trace = {"id": WAIT, "route": "kev", "options": options, "kev_requests": 0, "llm_requests": 0}
         started = time.monotonic()
         selected = WAIT
@@ -185,12 +210,12 @@ class KevBrain(AgentBrain):
             trace["kev_requests"] = 1
             response = await post_json(url, os.getenv(self.env_prefix + "_KEY", ""), {
                 "model": model, "state": state,
-                "questions": question,
+                "questions": questions,
             }, timeout_s=self.timeout_s)
-            answer = response["answers"]["action"]
-            if answer.get("type") != "choice" or answer.get("choice") not in menu:
-                raise ValueError("Kev returned an action outside this turn's options")
-            selected = answer["choice"]
+            selected = selected_action(response, questions)
+            if "act_now" in questions:
+                trace["act_now_probability"] = response["answers"]["act_now"]["noul"]
+                trace["if_acting"] = response["answers"]["action"]["choice"]
             trace["model"] = response.get("model", model)
             if selected == PLAN:
                 trace["route"] = "planner"
@@ -198,7 +223,7 @@ class KevBrain(AgentBrain):
             else:
                 action = menu[selected]
                 result = SkillDecision(selected_skill_id=action.skill, args=action.args, public_summary=action.label,
-                                       confidence=answer.get("confidence"), usage=response.get("usage"))
+                                       usage=response.get("usage"))
                 if selected.startswith("reply_"):
                     trace["reply_to_content"] = _messages(req.observation)[-1].get("content")
         except Exception as exc:
@@ -208,7 +233,7 @@ class KevBrain(AgentBrain):
         trace.update(id=selected, label=menu[selected].label)
         result.action_decision = trace
         if not result.prompt:
-            result.prompt = json.dumps({"state": state, "questions": question}, ensure_ascii=False)
+            result.prompt = json.dumps({"state": state, "questions": questions}, ensure_ascii=False)
         result.latency_ms = (time.monotonic() - started) * 1000
         return result
 

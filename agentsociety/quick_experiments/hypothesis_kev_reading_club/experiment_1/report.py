@@ -26,7 +26,10 @@ def report(run_dir: Path) -> dict:
             calls["kev"] += action["kev_requests"]
             calls["llm"] += action["llm_requests"]
             calls["errors"] += int("error" in action)
-            choices.append({"time": when, "resident": resident, "action": action["id"], "route": action["route"]})
+            choice = {"time": when, "resident": resident, "action": action["id"], "route": action["route"]}
+            if "act_now_probability" in action:
+                choice.update(act_now_probability=action["act_now_probability"], if_acting=action["if_acting"])
+            choices.append(choice)
             for effect in entry.get("environment_effects", []):
                 receipt = effect.get("result") or {}
                 if not receipt.get("ok"):
@@ -43,7 +46,7 @@ def report(run_dir: Path) -> dict:
 
 def recheck_planner(run_dir: Path) -> dict:
     """Offer the planner on identical recorded states, without executing the counterfactual action."""
-    from agentsociety2.agent.brains.kev import PLAN, PLAN_LABEL, WAIT
+    from agentsociety2.agent.brains.kev import PLAN, PLAN_LABEL, WAIT, decision_questions, selected_action
 
     url = os.getenv("GOD_KEV_URL", "http://127.0.0.1:8009/v1/systemone")
     model = os.getenv("GOD_KEV_MODEL", "kev-latest")
@@ -58,16 +61,15 @@ def recheck_planner(run_dir: Path) -> dict:
             if message["role"] != "user":
                 continue
             payload = json.loads(message["content"])
-            question = payload["questions"]["action"]
-            criteria = question["criteria"]
-            question["criteria"] = {WAIT: criteria.pop(WAIT), PLAN: PLAN_LABEL, **criteria}
+            original = payload["questions"]["action"]["criteria"]
+            options = {WAIT: "继续当前安排，或等待新消息", PLAN: PLAN_LABEL}
+            options.update({key: label for key, label in original.items() if key != WAIT})
+            payload["questions"] = decision_questions(options)
             payload["model"] = model
             req = Request(url, data=json.dumps(payload).encode(), headers=headers)
             with urlopen(req, timeout=60) as response:
-                answer = json.load(response)["answers"]["action"]
-            if answer["type"] != "choice" or answer["choice"] not in question["criteria"]:
-                raise ValueError("Invalid Kev choice in planner routing comparison")
-            checked.append({"resident": resident, "time": message["time"], "choice": answer["choice"]})
+                choice = selected_action(json.load(response), payload["questions"])
+            checked.append({"resident": resident, "time": message["time"], "choice": choice})
     return {"states": len(checked), "planner_choices": sum(item["choice"] == PLAN for item in checked),
             "choices": checked}
 

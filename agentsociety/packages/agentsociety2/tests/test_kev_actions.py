@@ -19,8 +19,12 @@ SCENE = WORKSPACE / "quick_experiments/hypothesis_kev_reading_club/experiment_1/
 START = datetime(2026, 12, 10, 14, 45, tzinfo=timezone(timedelta(hours=8)))
 
 
-def _answer(key):
-    return {"model": "kev-0.8b", "answers": {"action": {"type": "choice", "choice": key, "confidence": 0.85}}}
+def _answer(key, options=None):
+    ranked = next(iter(options)) if options and key == "continue" and key not in options else key
+    return {"model": "kev-0.8b", "answers": {
+        "action": {"type": "choice", "choice": ranked, "confidence": 0.85},
+        "act_now": {"type": "noul", "noul": 0.1 if key == "continue" else 0.9},
+    }}
 
 
 def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path, monkeypatch):
@@ -34,8 +38,8 @@ def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path,
         if "commitment_1" in options:
             return _answer("commitment_1")
         if state["resident"]["name"] == "小林" and state["inbox"] and not state["moving_to"]:
-            return _answer("move_library" if "move_library" in options else "continue")
-        return _answer("continue")
+            return _answer("move_library" if "move_library" in options else "continue", options)
+        return _answer("continue", options)
 
     monkeypatch.setattr(kev, "post_json", choose)
 
@@ -144,7 +148,7 @@ def test_each_role_can_select_its_own_server_and_only_sends_private_state(monkey
 
     async def transport(url, key, payload, timeout_s):
         sent.append((url, key, payload))
-        return _answer("continue")
+        return _answer("continue", payload["questions"]["action"]["criteria"])
 
     monkeypatch.setenv("GOD_KEV_ORGANIZER_URL", "http://role-service:8009/v1/systemone")
     monkeypatch.setenv("GOD_KEV_ORGANIZER_KEY", "fixture")
@@ -173,3 +177,15 @@ def test_only_direct_town_runs_can_start_without_a_general_model_key(tmp_path, m
     cfg.agents[-1].kwargs["brain"] = {"type": "openai_compat"}
     with pytest.raises(SystemExit):
         runner._validate_environment(cfg, steps)
+
+
+def test_wait_gate_can_keep_a_resident_in_place_when_navigation_is_available():
+    questions = kev.decision_questions({"continue": "等候", "move_library": "前往图书馆"})
+    response = _answer("move_library")
+    response["answers"]["act_now"]["noul"] = 0.2
+    assert kev.selected_action(response, questions) == "continue"
+    response["answers"]["act_now"]["noul"] = 0.8
+    assert kev.selected_action(response, questions) == "move_library"
+    response["answers"]["act_now"]["noul"] = 2.0
+    with pytest.raises(ValueError):
+        kev.selected_action(response, questions)
