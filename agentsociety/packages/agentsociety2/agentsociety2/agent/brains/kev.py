@@ -21,6 +21,7 @@ class Action:
     skill: str = ""
     args: dict[str, Any] = field(default_factory=dict)
     evidence: str = ""
+    due: bool = False
 
 
 WAIT = "continue"
@@ -96,7 +97,7 @@ def _communication_actions(profile: dict, observed: dict, delivered: dict) -> di
         if isinstance(content, str) and content.strip():
             args = {"receiver_id": recipient, "content": content.strip()}
             label = f"{task.get('when') or '履行约定'}，告诉{nearby[recipient]}「{args['content']}」"
-            actions[key] = Action(label, "social.reply", args, evidence)
+            actions[key] = Action(label, "social.reply", args, evidence, due=True)
 
     if messages:
         latest = messages[-1]
@@ -133,15 +134,23 @@ def _action_menu(req: SkillChoiceRequest, delivered: dict, planner: bool) -> dic
         actions.update(_communication_actions(profile, observed, delivered))
     if "map.navigate" in catalog:
         messages = _messages(observed)
+        notice_sender = profile.get("travel_notice_from")
+        if notice_sender is not None:
+            notice = next((item for item in reversed(messages)
+                           if item.get("sender_id") == notice_sender and item.get("type") == "direct"), None)
+            messages = [notice] if notice else []
         for place in observed.get("known_locations") or []:
             if not isinstance(place, dict) or not place.get("id"):
                 continue
             location = place["id"]
             if location in (observed.get("location_id"), observed.get("target_location_id")):
                 continue
+            evidence = _location_mentioned(place, messages)
+            if notice_sender is not None and not evidence:
+                continue
             actions[f"move_{location}"] = Action(
                 f"前往{place.get('name') or location}", "map.navigate", {"location_id": location},
-                _location_mentioned(place, messages),
+                evidence, due=notice_sender is not None,
             )
     for name, item in catalog.items():
         if name in ("map.navigate", "social.reply") or (item.get("args_schema") or {}).get("required"):
@@ -187,8 +196,7 @@ class KevBrain(AgentBrain):
             "inbox": [{k: m.get(k) for k in ("sender_name", "content", "timestamp")} for m in _messages(observation)[-5:]],
             "instructions_to_me": req.pending_interventions,
             "recent_actions": list(self.history) if self.memory_enabled else [],
-            "ready_commitments": [f"{action.label}。{action.evidence}" for key, action in menu.items()
-                                  if key.startswith("commitment_")],
+            "ready_commitments": [f"{action.label}。{action.evidence}" for action in menu.values() if action.due],
             "places_mentioned_to_me": [f"{action.label}。{action.evidence}" for action in menu.values()
                                        if action.skill == "map.navigate" and action.evidence],
         }

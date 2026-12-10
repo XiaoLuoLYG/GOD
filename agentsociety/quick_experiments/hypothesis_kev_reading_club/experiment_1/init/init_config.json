@@ -101,6 +101,7 @@
         "profile": {
           "name": "小林",
           "role": "读书会报名者",
+          "travel_notice_from": 1,
           "goal": "我已在原集合点等候。收到组织者确认的新地点就前往；还没有确切通知就留在原地。"
         },
         "common_skill_ids": [

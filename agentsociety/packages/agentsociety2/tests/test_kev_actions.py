@@ -72,6 +72,7 @@ def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path,
         assert requests[1][0]["inbox"] == []
         assert requests[0][0]["places_mentioned_to_me"] == []
         assert any("图书馆" in place for place in requests[-1][0]["places_mentioned_to_me"])
+        assert any("图书馆" in task for task in requests[-1][0]["ready_commitments"])
         assert any("图书馆" in task for task in requests[4][0]["ready_commitments"])
         assert "三点读书会已确定改在图书馆举行。" not in json.dumps(requests[:2], ensure_ascii=False)
         assert restored._last_activated_skills == set()
@@ -189,3 +190,29 @@ def test_wait_gate_can_keep_a_resident_in_place_when_navigation_is_available():
     response["answers"]["act_now"]["noul"] = 2.0
     with pytest.raises(ValueError):
         kev.selected_action(response, questions)
+
+
+def test_travel_commitment_uses_only_the_named_senders_latest_direct_notice():
+    req = _request()
+    req.profile = {"travel_notice_from": 1}
+    req.catalog = [{"name": "map.navigate"}]
+    req.mounted_skill_ids = ["map.navigate"]
+    inbox = [{"sender_id": 7, "type": "direct", "content": "去图书馆"},
+             {"sender_id": 1, "type": "group", "content": "去图书馆"}]
+    req.observation = {"inbox_messages": inbox, "known_locations": [
+        {"id": "library", "name": "学院图书馆", "aliases": ["图书馆"]},
+        {"id": "market", "name": "柳树市场", "aliases": ["市场"]},
+    ]}
+
+    def moves():
+        return {key for key in kev._action_menu(req, {}, False) if key.startswith("move_")}
+
+    assert moves() == set()
+    inbox.append({"sender_id": 1, "type": "direct", "content": "约在图书馆"})
+    assert moves() == {"move_library"}
+    inbox.append({"sender_id": 1, "type": "direct", "content": "确认改到市场"})
+    assert moves() == {"move_market"}
+    req.observation["target_location_id"] = "market"
+    assert moves() == set()
+    req.observation.update(target_location_id=None, location_id="market")
+    assert moves() == set()

@@ -61,6 +61,22 @@ jobs:
           PYTHON
           .venv/bin/python -m agentsociety2.society.cli --config "$RUNNER_TEMP/alternate-venue.json" --steps "$SCENE/init/steps.yaml" --run-dir "$SCENE/run_alternate"
           .venv/bin/python "$SCENE/report.py" "$SCENE/run_alternate" | tee "$RUNNER_TEMP/kev-alternate-venue.json"
+      - name: Verify the delivered notice and the trip in both towns
+        run: |
+          python - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          for filename, venue in (("kev-decisions.json", "library"), ("kev-alternate-venue.json", "market")):
+              report = json.loads((root / filename).read_text())
+              sent = report["delivered_messages"]
+              assert [(m["from"], m["to"]) for m in sent] == [(1, 2), (2, 1), (1, 3)], sent
+              assert sent[1]["text"] == sent[2]["text"], sent
+              trips = report["started_trips"]
+              assert [(t["resident"], t["to"]) for t in trips] == [(3, venue)], trips
+              assert trips[0]["time"] >= sent[2]["time"], (trips, sent)
+              print(f"{filename}: three delivered messages, then one trip to {venue}.")
+          PYTHON
       - uses: actions/upload-artifact@v7
         if: always()
         with:
