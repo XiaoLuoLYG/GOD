@@ -8,6 +8,8 @@ The shortest path from a clean machine to the setup wizard and then a live GOD c
 
 ## Try four residents without a model key
 
+[**Who would come at a different time?**](https://xiaoluolyg.github.io/GOD/replays/kev/meet.html?lang=en) Move two time slots and compare three volunteers' choices. Save the 11 KB page to keep experimenting offline. To [use your own event and profiles](https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/compare.ipynb), sign in to Colab.
+
 [**Try the Kev reading club**](https://xiaoluolyg.github.io/GOD/replays/kev/?lang=en). Write a notice to see Lin’s estimated decision in your browser. No sign-in. Save the 10 KB offline page or explore eight recorded Kev-0.8B runs with actual deliveries and trips. For a new five-round simulation, [open Colab](https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/club.ipynb), sign in and press ▶. Model weights stay on the cloud CPU runtime. You can also [self-host on Linux](deploy/kev/README.md). From a checkout, preview with `python3 scripts/preview.py --kev`.
 
 ## Watch a recording first

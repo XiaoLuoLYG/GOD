@@ -13,13 +13,14 @@ on:
     branches: [main]
     paths:
       - 'deploy/kev/*.py'
-      - 'deploy/kev/club.ipynb'
+      - 'deploy/kev/*.ipynb'
       - 'agentsociety/packages/agentsociety2/agentsociety2/agent/brains/kev.py'
       - 'agentsociety/packages/agentsociety2/agentsociety2/society/questionnaire.py'
       - 'agentsociety/custom/agents/jiuwenclaw_agent.py'
       - 'agentsociety/custom/envs/pixel_town_social_env.py'
       - 'agentsociety/custom/skills/social.reply/**'
       - 'docs/site/replays/kev/try.html'
+      - 'docs/site/replays/kev/meet.html'
       - 'agentsociety/quick_experiments/hypothesis_kev_reading_club/experiment_1/**'
       - '.github/workflows/kev-cpu.yml'
 
@@ -51,22 +52,34 @@ jobs:
           python3 deploy/kev/try.py "${args[@]}" --output "$RUNNER_TEMP/kev-decisions.json"
           if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then .god/kev/god/bin/python deploy/kev/notices.py; fi
           cp .god/kev/kev-model.json "$RUNNER_TEMP/kev-model.json"
-      - name: Exercise the notebook cell against this checkout
+      - name: Exercise both notebook forms against this checkout
         if: github.event_name == 'push'
         run: |
           python3 - <<'PY'
           import json, os
           from pathlib import Path
-          notebook = Path('deploy/kev/club.ipynb')
-          source = ''.join(json.loads(notebook.read_text(encoding='utf-8'))['cells'][1]['source'])
+          def run_form(name):
+              notebook = Path("GOD/deploy/kev") / (name + ".ipynb")
+              source = "".join(json.loads(notebook.read_text(encoding="utf-8"))["cells"][1]["source"])
+              exec(compile(source, str(notebook), "exec"), {})
+
           target = Path(os.environ["RUNNER_TEMP"]) / "notebook"
           target.mkdir()
           (target / "GOD").symlink_to(Path.cwd(), target_is_directory=True)
           os.chdir(target)
-          exec(compile(source, str(notebook), 'exec'), {})
+          run_form("club")
           report = json.loads(Path("kev-decisions.json").read_text(encoding='utf-8'))["custom"]
           assert report["requests"]["errors"] == 0 and report["survey_requests"] == 4
           assert report["delivered_messages"][-1]["to"] == 3 and not report["started_trips"]
+          run_form("compare")
+          trial = json.loads(Path("kev-choices.json").read_text(encoding="utf-8"))
+          assert len(trial["answers"]) == 3 and all(len(r) == 2 for r in trial["answers"])
+          for row in trial["answers"]:
+              for busy, pair in enumerate(row):
+                  assert len(pair) == 2 and all(busy <= i < len(trial["options"]) for i in pair)
+          export = Path("GOD-Kev-Meet.html").read_text(encoding="utf-8")
+          payload = export.split('<script id="case" type="application/json">')[1].split("</script>")[0]
+          assert json.loads(payload) == trial
           PY
       - uses: actions/upload-artifact@v7
         if: always()
@@ -75,3 +88,5 @@ jobs:
           path: |
             ${{ runner.temp }}/kev-model.json
             ${{ runner.temp }}/kev-decisions.json
+            ${{ runner.temp }}/notebook/kev-choices.json
+            ${{ runner.temp }}/notebook/GOD-Kev-Meet.html

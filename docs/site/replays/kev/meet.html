@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>GOD · Kev</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #142239; background: #f6fafd; overflow-wrap: anywhere; }
+    main { max-width: 1040px; margin: auto; padding: 18px 24px 42px; }
+    button, select, input { font: inherit; cursor: pointer; color: inherit; accent-color: #0f766e; }
+    button, select { border: 1px solid #cddde8; border-radius: 6px; background: white; font-size: .9rem; padding: 7px 12px; }
+    a { color: #096960; font-weight: 660; }
+    button:hover, select:hover { border-color: #0f766e; }
+    :focus-visible { outline: 3px solid #127486; outline-offset: 2px; }
+    header, footer, .line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    header strong, .line span:first-child, footer p { margin-right: auto; }
+    header b { color: #0f766e; margin-left: 8px; }
+    h1 { font-size: clamp(1.75rem,4vw,2.65rem); margin: 36px 0 8px; line-height: 1.2; letter-spacing: -.03em; }
+    p { margin: 0; color: #475e7b; }
+    #activity { max-width: 48em; }
+    #board { background: white; border: 1px solid #d8e3ec; border-radius: 12px; overflow: hidden; margin: 24px 0 12px; }
+    .row { display: grid; grid-template-columns: minmax(0,1.25fr) repeat(2,minmax(0,1fr)); }
+    .row + .row { border-top: 1px solid #d8e3ec; }
+    .row > * { min-width: 0; padding: 18px 22px; }
+    .row > * + * { border-left: 1px solid #d8e3ec; }
+    .row:first-child { background: #f0f7fb; }
+    .line { color: #394f69; font-weight: 680; }
+    input { display: block; width: 100%; margin: 5px 0; height: 32px; }
+    output, .time { font-weight: 730; font-variant-numeric: tabular-nums; }
+    h2 { margin: 0 0 6px; font-size: 1.05rem; }
+    small, summary, footer { font-size: .875rem; color: #475e7b; }
+    select { max-width: 100%; margin-top: 10px; }
+    .time { font-size: .86rem; color: #526984; }
+    .pick { display: grid; align-content: center; gap: 4px; }
+    .pick b { font-size: 1.1rem; }
+    .attend { background: #e8f8f4; color: #096960; }
+    .unsure { background: #fff7e7; color: #805009; }
+    details { margin: 14px 0 22px; }
+    summary { cursor: pointer; color: #096960; font-weight: 670; }
+    details p { font-size: .89rem; margin: 9px 0; }
+    #audit li { margin: 8px 0; font-size: .89rem; }
+    #audit { padding-left: 1.4rem; }
+    footer { border-top: 1px solid #d8e3ec; padding-top: 18px; }
+    @media (max-width: 720px) {
+      main { padding: 12px; }
+      button { min-height: 40px; }
+      header { gap: 6px; }
+      header b { display: none; }
+      h1 { margin-top: 22px; }
+      .row { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      .row > * { padding: 12px 14px; }
+      .row > :first-child { grid-column: span 2; }
+      .row > :nth-child(2) { border-left: 0; }
+      .row + .row > :not(:first-child) { border-top: 1px solid #eef3f8; }
+      .row:first-child > :first-child, .pick b { font-size: 1rem; }
+      h2 { font-size: 1rem; margin-bottom: 2px; }
+      .line { gap: 4px; }
+      output { display: block; font-size: .91rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <strong>GOD<b>Kev-0.8B</b></strong>
+      <button id="save"></button>
+      <button id="reset"></button>
+      <button id="lang"></button>
+    </header>
+    <h1></h1>
+    <p id="activity"></p>
+    <section id="board"></section>
+    <p id="method"></p>
+    <details>
+      <summary></summary>
+      <p id="limits"></p>
+      <ol id="audit"></ol>
+      <a id="proof" target="_blank" rel="noopener noreferrer"></a>
+    </details>
+    <footer>
+      <p id="custom"></p>
+      <a href="https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/compare.ipynb" target="_blank" rel="noopener noreferrer" id="create"></a>
+    </footer>
+  </main>
+  <script id="case" type="application/json">{"event":"社区旧书交换会招募志愿者。可以到现场接待读者，或在活动结束后帮忙整理电子书单。","residents":["小齐想当面接待读者，不喜欢做文书工作。","许老师更愿意在现场和人聊天，也乐意在家整理书单。","阿文偏爱安静的工作，想在家整理电子书单。"],"options":["报名到场","事后整理书单","这次不参加"],"answers":[[[0,0],[2,2]],[[1,1],[1,1]],[[1,1],[1,1]]],"run":49006061063,"en":{"event":"A neighborhood book swap needs volunteers to welcome readers in person or compile a reading list afterwards.","residents":["Qi wants to meet readers in person and dislikes paperwork.","Ms. Xu prefers chatting in person and is also willing to work on a list at home.","Wen prefers quiet work and would like to compile the reading list from home."],"options":["Attend in person","Compile the list","Decline"]}}</script>
+  <script>
+"use strict"
+const $ = id => document.getElementById(id)
+const data = JSON.parse($("case").textContent)
+const blank = document.documentElement.cloneNode(true)
+const presets = [[0,0],[0,12],[12,18],[18,24],[0,24]]
+let zh = (new URLSearchParams(location.search).get("lang") || data.lang || navigator.language).startsWith("zh")
+let hours, blocks, copy
+const labels = ["A","B"]
+const say = (cn,en) => zh ? cn : en
+const time = n => String(n).padStart(2,"0") + ":00"
+const range = n => time(n) + "–" + time(n + 2)
+const node = (parent,tag,text="",cls="") => {
+  const e = document.createElement(tag)
+  e.textContent = text
+  e.className = cls
+  parent.append(e)
+  return e
+}
+
+function update() {
+  for (const [j,start] of hours.entries()) {
+    $("when"+j).textContent = range(start)
+    $("slot"+j).setAttribute("aria-valuetext",range(start))
+    let count = 0, uncertain = 0
+    blocks.forEach((block,i) => {
+      const [from,to] = presets[block]
+      const busy = from < start+2 && start < to
+      const [a,b] = data.answers[i][Number(busy)]
+      const cell = $("p"+i+"-"+j)
+      const yes = a===b && a===0
+      count += Number(yes)
+      uncertain += Number(a!==b)
+      cell.replaceChildren()
+      cell.className = "pick" + (yes ? " attend" : a!==b ? " unsure" : "")
+      node(cell,"span",labels[j]+" · "+range(start),"time")
+      node(cell,"b",a===b ? copy.options[a] : say("选择不确定","Uncertain"))
+      node(cell,"small",busy ? say("时间冲突，无法到场","Busy · cannot attend") : say("这个时段有空","Available"))
+    })
+    $("total"+j).textContent = say(count+" 人愿到场", count+" would attend") +
+        (uncertain ? say(" · "+uncertain+" 人不确定"," · "+uncertain+" uncertain") : "")
+  }
+}
+
+function render() {
+  document.documentElement.lang = zh ? "zh-CN" : "en"
+  copy = (!zh && data.en) || data
+  $("lang").textContent = say("English","中文")
+  $("save").textContent = say("保存离线版","Save offline")
+  $("reset").textContent = say("还原","Reset")
+  document.title = document.querySelector("h1").textContent = say("换个时间，谁会来？","Who would come if we changed the time?")
+  $("activity").textContent = copy.event
+  $("board").replaceChildren()
+  const top = node($("board"),"div","","row")
+  const intro = node(top,"div")
+  node(intro,"h2",say("比较两个时段","Compare two time slots"))
+  node(intro,"small",say("拖动起始时间，每场两小时。也可以改每个人的忙碌时段。","Move either start time. Each event lasts two hours. You can also edit busy hours."))
+  hours.forEach((start,j) => {
+    const box = node(top,"div")
+    const title = node(box,"label","","line")
+    node(title,"span",labels[j])
+    node(title,"span",range(start)).id = "when"+j
+    const slider = node(box,"input")
+    slider.type = "range"
+    slider.min = 8
+    slider.max = 20
+    slider.value = start
+    title.htmlFor = slider.id = "slot"+j
+    slider.oninput = () => { hours[j]=Number(slider.value); update() }
+    const total = node(box,"output")
+    total.id = "total"+j
+    total.setAttribute("aria-live","polite")
+  })
+  $("audit").replaceChildren()
+  copy.residents.forEach((person,i) => {
+    const row = node($("board"),"div","","row")
+    const info = node(row,"div")
+    node(info,"div",person)
+    const select = node(info,"select")
+    select.setAttribute("aria-label",person+say(" 忙碌时段"," busy hours"))
+    presets.forEach(([from,to],n) => {
+      let label = n===0 ? say("全天有空","Free all day") : n===4 ? say("全天忙","Busy all day")
+        : say("忙碌 ","Busy ")+time(from)+"–"+time(to)
+      node(select,"option",label).value=n
+    })
+    select.value=blocks[i]
+    select.onchange = () => { blocks[i]=Number(select.value); update() }
+    const audit = node($("audit"),"li",person)
+    for (const [j,pair] of data.answers[i].entries()) {
+      node(row,"div").id = "p"+i+"-"+j
+      node(audit,"div",(j ? say("冲突","Busy") : say("有空","Free")) + " · " +
+           pair.map(x=>copy.options[x]).join(" / "))
+    }
+  })
+  $("method").textContent = say(
+    "每人有空和忙碌时的选择来自 Kev-0.8B 实测。改时间只在本机检查冲突，按结果切换，不重新调用模型。",
+    "Kev-0.8B made the choices for free and busy periods. Changing a time checks overlaps locally and selects a saved result.")
+  document.querySelector("summary").textContent = say("查看每人的两次回答","See both answers for each person")
+  $("limits").textContent = say(
+    "有冲突时先去掉到场选项。每行依次列出选项正序、倒序时的回答。两次不同就标为不确定。模拟偏好可能有误，请勿当作实际报名。",
+    "A clash removes the in-person option. We ask with options in both orders and mark disagreements as uncertain. These are simulated preferences, not RSVPs.")
+  $("proof").hidden = !data.run
+  if (data.run) {
+    $("proof").textContent = say("查看云端运行记录 ↗","See CPU run ↗")
+    $("proof").href = "https://github.com/XiaoLuoLYG/GOD/actions/runs/"+data.run
+  }
+  $("custom").textContent = say("想换活动和角色？登录 Colab，用虚构资料生成自己的页面。","Sign in to Colab to create a page with your own fictional event and residents.")
+  $("create").textContent = say("换活动和角色 ↗","Customize in Colab ↗")
+  update()
+}
+
+function reset() {
+  hours = [9,15]
+  blocks = data.residents.map((_,i)=>[2,1,0][i]||0)
+}
+$("save").onclick = () => {
+  blank.querySelector("#case").textContent = JSON.stringify({...data,hours,blocks,lang:zh?"zh":"en"}).replaceAll("<","\\u003c")
+  const a = document.createElement("a")
+  a.href = URL.createObjectURL(new Blob(["<!doctype html>\n",blank.outerHTML],{type:"text/html;charset=utf-8"}))
+  a.download = "GOD-Kev-Meet.html"
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+$("reset").onclick = () => {reset();render()}
+$("lang").onclick = () => {zh=!zh;render()}
+reset()
+if (data.hours) {hours=data.hours;blocks=data.blocks}
+render()
+  </script>
+</body>
+</html>

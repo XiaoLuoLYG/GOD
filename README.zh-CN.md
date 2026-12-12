@@ -106,7 +106,9 @@
 
 ## 🌐 浏览器回放
 
-[**试试 Kev 读书会**](https://xiaoluolyg.github.io/GOD/replays/kev/?lang=zh)。写一句“图书馆见”或“活动取消”，浏览器就在本机估计小林会怎么选。免登录，单文件约 10 KB。下方的八组 Kev-0.8B 实测回放会显示谁收到了私信、谁出发了。想用自己的通知重新跑五轮，登录 [Colab](https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/club.ipynb) 后按 ▶，模型下载到云端 CPU 环境。也可以[自行部署](deploy/kev/README.md)。
+[**换个时间，谁会来？**](https://xiaoluolyg.github.io/GOD/replays/kev/meet.html?lang=zh) 拖动两个时段，看看三位志愿者怎么选。保存后的网页约 11 KB，断网也能改时间。[换成自己的活动和角色](https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/compare.ipynb)需要登录 Colab。
+
+[**试试 Kev 读书会**](https://xiaoluolyg.github.io/GOD/replays/kev/?lang=zh)。写一句“三点在图书馆见”或“图书馆那场取消了”，浏览器就在本机估计小林会怎么选。免登录，单文件约 10 KB。下方的八组 Kev-0.8B 实测回放会显示谁收到了私信、谁出发了。想用自己的通知重新跑五轮，登录 [Colab](https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/club.ipynb) 后按 ▶，模型下载到云端 CPU 环境。也可以[自行部署](deploy/kev/README.md)。
 
 已经下载仓库？在根目录执行 `python3 scripts/preview.py`（Windows 用 `py scripts/preview.py`），就能离线回放小镇和校园实验。只需要 Python 3.9 以上，无需装包或配置模型。按 Ctrl+C 退出。
 
