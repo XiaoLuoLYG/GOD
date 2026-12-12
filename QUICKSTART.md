@@ -126,7 +126,7 @@ Set `agent_backend` in an experiment's `init/init_config.json` to override the w
 
 ```json
 {
-  "agent_backend": {"type": "jev", "ask_backend": "openai_compat"}
+  "agent_backend": {"type": "kev"}
 }
 ```
 
@@ -136,9 +136,12 @@ Set `agent_backend` in an experiment's `init/init_config.json` to override the w
 | `codex` | Local Codex sign-in | A separate resident conversation for world messages, interventions, and targeted Ask |
 | `openai_compat` | `GOD_LLM_API_BASE`, `GOD_LLM_API_KEY`, `GOD_LLM_MODEL` | Skill selection and Ask |
 | `command` | `GOD_AGENT_COMMANDS`, a JSON object mapping profile names to argument arrays | Skill selection and Ask |
+| `kev` | `GOD_KEV_URL` and optional `GOD_KEV_KEY` | Each resident decides whether to wait, contact someone, move or request planning from its own observations and receipts |
 | `jev` | `TYPESAFE_API_KEY` | Skill selection |
 | `decision_api` | `GOD_DECISION_API_URL`, `GOD_DECISION_API_KEY`, `GOD_DECISION_MODEL` for a System One-compatible endpoint | Skill selection |
 | `openai_decisions` | `OPENAI_API_KEY` for the OpenAI Decisions endpoint, or `GOD_OPENAI_DECISIONS_URL` and `GOD_OPENAI_DECISIONS_API_KEY` for a compatible endpoint | Skill selection |
+
+The reading-club experiment uses open-source Kev-0.8B on a Linux CPU host of your choice. Residents can share weights while retaining independent inboxes and decision histories. Add `"planner":"openai_compat"` to the backend configuration to allow a resident to request a large-model plan when an action is missing. See the [deployment and five-turn example](deploy/kev/README.md).
 
 The choice-only backends receive mounted skills that have no required arguments. Pair them with an Ask backend using `ask_backend` or the local default `GOD_AGENT_ASK_BACKEND`. GOD runs the selected skill and records `decision_backend` and any fallback in the run data.
 

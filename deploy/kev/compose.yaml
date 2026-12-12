@@ -1,0 +1,13 @@
+services:
+  kev:
+    build: .
+    ports:
+      - "${KEV_BIND:-127.0.0.1}:${KEV_PORT:-8009}:8009"
+    environment:
+      KEV_API_KEY: "${GOD_KEV_KEY:-}"
+    volumes:
+      - weights:/models
+    restart: unless-stopped
+
+volumes:
+  weights:

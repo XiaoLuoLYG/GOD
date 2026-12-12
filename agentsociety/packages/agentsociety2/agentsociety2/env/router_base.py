@@ -32,6 +32,7 @@ Example::
 import asyncio
 from abc import ABC, abstractmethod
 from datetime import datetime
+from functools import cached_property
 from typing import (
     Tuple,
     Dict,
@@ -61,7 +62,7 @@ except Exception:  # pragma: no cover - compatibility across litellm versions
     RouterRateLimitError = None
 
 from agentsociety2.env.base import EnvBase
-from agentsociety2.config import get_llm_router_and_model, extract_json
+from agentsociety2.config import get_llm_router, get_llm_router_and_model, get_model_name, extract_json
 from agentsociety2.logger import get_logger
 from agentsociety2.env.function_parser import FunctionParser, FunctionParts
 from agentsociety2.env.pydantic_collector import PydanticModelCollector
@@ -181,11 +182,9 @@ class RouterBase(ABC):
         """
         # Get router and model names from environment-based configuration
         # ReAct/codegen uses coder model
-        self.coder_router, self.codegen_model_name = get_llm_router_and_model("coder")
+        self.codegen_model_name = get_model_name("coder")
         # Summary uses default model
-        self.summary_router, self.summary_model_name = get_llm_router_and_model(
-            "default"
-        )
+        self.summary_model_name = get_model_name("default")
 
         self.env_modules = env_modules
         self.max_steps = max_steps
@@ -208,6 +207,14 @@ class RouterBase(ABC):
         # World Description
         self._world_description = None
         self._generate_world_description_lock = asyncio.Lock()
+
+    @cached_property
+    def coder_router(self):
+        return get_llm_router("coder")
+
+    @cached_property
+    def summary_router(self):
+        return get_llm_router("default")
 
     def _add_current_time_to_ctx(self, ctx: dict) -> None:
         """向 ctx 注入当前时间信息（原地修改）。"""
