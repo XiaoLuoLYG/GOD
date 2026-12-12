@@ -54,6 +54,7 @@ import {
     displayStoredReplayText,
     getMapZoomBounds,
     shouldShowInitialReplayLoader,
+    retryReplayRead,
     snapAxisToDevicePixels,
     snapZoomToTileGrid,
     translateKnownStoredReplayText,
@@ -1325,7 +1326,7 @@ async function ensureInitialLiveReplayFrame(
     return status;
 }
 
-async function waitForInitialReplay<T>(
+async function waitForReplayRead<T>(
     operation: () => Promise<T>,
     onRetry: (error: unknown, attempt: number) => void,
     shouldCancel: () => boolean,
@@ -1338,7 +1339,7 @@ async function waitForInitialReplay<T>(
             return await operation();
         } catch (error) {
             lastError = error;
-            if (Date.now() >= deadline) {
+            if (shouldCancel() || !retryReplayRead(error) || Date.now() >= deadline) {
                 break;
             }
             attempt += 1;
@@ -1349,19 +1350,15 @@ async function waitForInitialReplay<T>(
     throw lastError ?? new Error('Replay loading was cancelled');
 }
 
-async function loadWalkableMap(mapInfo: ReplayMapInfo, profiles: AgentProfile[], t: TFunction, language: string): Promise<WalkableMap> {
-    const response = await fetchCustom(mapInfo.tiled_map_url);
-    if (!response.ok) {
-        throw new Error(t('replay.pixel.error.mapLoadFailed', { status: response.status, statusText: response.statusText }));
-    }
-    const map = await response.json() as {
+async function loadWalkableMap(mapInfo: ReplayMapInfo, t: TFunction, language: string): Promise<WalkableMap> {
+    const map = await fetchJson<{
         width: number;
         height: number;
         layers?: Array<{
             name?: string;
             data?: number[];
         }>;
-    };
+    }>(mapInfo.tiled_map_url);
     const collisions = map.layers?.find((layer) => layer.name === 'Collisions');
     if (!collisions?.data) {
         throw new Error(t('replay.pixel.error.missingCollisions'));
@@ -1384,13 +1381,10 @@ async function loadWalkableMap(mapInfo: ReplayMapInfo, profiles: AgentProfile[],
             ...tileset,
             image_url: resolveAppUrl(tileset.image_url),
         })),
-        characterSprites: mergeCharacterSprites(
-            characterSpritesFromProfiles(profiles),
-            (mapInfo.character_sprites || []).map((sprite) => ({
-                ...sprite,
-                image_url: resolveAppUrl(sprite.image_url),
-            })),
-        ),
+        characterSprites: (mapInfo.character_sprites || []).map((sprite) => ({
+            ...sprite,
+            image_url: resolveAppUrl(sprite.image_url),
+        })),
         locations: mapInfo.locations.map((location) => ({
             ...location,
             name: localizeMapLocationName(mapInfo.map_id, location, language),
@@ -2934,7 +2928,7 @@ function ReplaySession({
     const [intervalMs, setIntervalMs] = useState(1000);
     const [loading, setLoading] = useState(true);
     const [stepLoading, setStepLoading] = useState(false);
-    const [error, setError] = useState<string | undefined>();
+    const [error, setError] = useState<string | { mapError: string }>();
     const [liveStatus, setLiveStatus] = useState<LiveStatus | undefined>();
     const [liveBusy, setLiveBusy] = useState(false);
     const [livePrompt, setLivePrompt] = useState('');
@@ -2972,14 +2966,11 @@ function ReplaySession({
     }, [liveBaseUrl, workspacePath]);
 
     const refreshReplayData = useCallback(async (jumpToLatest = false) => {
-        if (!replayBaseUrl) {
-            return;
-        }
+        if (!replayBaseUrl) return [];
         const [nextInfo, nextTimeline, nextProfiles] = await Promise.all([
             fetchJson<ReplayInfo>(withWorkspace('/info')),
             fetchJson<TimelinePoint[]>(withWorkspace('/timeline')),
             fetchJson<AgentProfile[]>(withWorkspace('/agents/profiles')),
-            fetchJson(withWorkspace('/panel-schema')),
         ]);
         setInfo(nextInfo);
         setTimeline(nextTimeline);
@@ -2987,6 +2978,7 @@ function ReplaySession({
         if (jumpToLatest && nextTimeline.length > 0) {
             setCurrentIndex(nextTimeline.length - 1);
         }
+        return nextProfiles;
     }, [replayBaseUrl, withWorkspace]);
 
     const syncAfterSave = async (retry?: SyncReceipt) => {
@@ -3006,7 +2998,7 @@ function ReplaySession({
                     setLiveStatus(added.status);
                     return added.added_agent_ids.length;
                 },
-                () => refreshReplayData(true),
+                async () => { await refreshReplayData(true); },
                 retry,
             );
             setSyncReceipt(result);
@@ -3061,71 +3053,58 @@ function ReplaySession({
             setError(undefined);
             setLoadingDetail(undefined);
             setCurrentIndex(0);
+            const read = <T,>(load: () => Promise<T>) => waitForReplayRead(
+                load,
+                (err, attempt) => setLoadingDetail({ stage: 'retry', attempt, error: responseDetail(err) }),
+                () => cancelled,
+            );
+            let readingMap = true;
             try {
-                const { nextMap, nextLiveStatus } = await waitForInitialReplay(
-                    async () => {
-                        let loadedLiveStatus: LiveStatus | undefined;
-                        let liveStartupError: unknown;
-                        if (liveBaseUrl) {
-                            try {
-                                setLoadingDetail({ stage: 'startingLive' });
-                                loadedLiveStatus = await ensureInitialLiveReplayFrame(liveBaseUrl, withLiveWorkspace, () => {
-                                    if (!cancelled) setLoadingDetail({ stage: 'firstStep' });
-                                });
-                            } catch (err) {
-                                liveStartupError = err;
-                                console.info('Live session unavailable while preparing replay data.', err);
-                            }
-                        }
-                        if (cancelled) throw new Error('Replay loading cancelled');
-                        setLoadingDetail({ stage: 'readingMap' });
-                        let mapInfo: ReplayMapInfo;
-                        let initialProfiles: AgentProfile[];
-                        try {
-                            [mapInfo, initialProfiles] = await Promise.all([
-                                fetchJson<ReplayMapInfo>(withWorkspace('/map')),
-                                fetchJson<AgentProfile[]>(withWorkspace('/agents/profiles')),
-                            ]);
-                        } catch (err) {
-                            if (liveStartupError && isReplayDatabaseNotReadyError(err)) {
-                                throw liveStartupError;
-                            }
-                            throw err;
-                        }
-                        const loadedMap = await loadWalkableMap(
-                            mapInfo,
-                            initialProfiles,
-                            translationRef.current,
-                            languageRef.current,
-                        );
-                        if (cancelled) throw new Error('Replay loading cancelled');
-                        setLoadingDetail({ stage: 'readingFrames' });
-                        await refreshReplayData(true);
-                        return { nextMap: loadedMap, nextLiveStatus: loadedLiveStatus };
-                    },
-                    (err, attempt) => {
-                        if (!cancelled) {
-                            setLoadingDetail({ stage: 'retry', attempt, error: responseDetail(err) });
-                        }
-                    },
-                    () => cancelled,
-                );
-                if (cancelled) {
-                    return;
+                // Map assets are independent of the live session. Validate them before spending a step.
+                setLoadingDetail({ stage: 'readingMap' });
+                const nextMap = await read(async () => {
+                    const map = await fetchJson<ReplayMapInfo>(withWorkspace('/map'));
+                    return loadWalkableMap(map, translationRef.current, languageRef.current);
+                });
+                if (cancelled) return;
+                readingMap = false;
+                let nextLiveStatus: LiveStatus | undefined;
+                let liveStartupError: unknown;
+                if (liveBaseUrl) {
+                    setLoadingDetail({ stage: 'startingLive' });
+                    try {
+                        nextLiveStatus = await ensureInitialLiveReplayFrame(liveBaseUrl, withLiveWorkspace, () => {
+                            if (!cancelled) setLoadingDetail({ stage: 'firstStep' });
+                        });
+                    } catch (err) {
+                        // A recorded replay can still work when a live backend is unavailable.
+                        liveStartupError = err;
+                    }
                 }
-                if (nextLiveStatus) {
-                    setLiveStatus(nextLiveStatus);
-                } else {
-                    setLiveStatus(undefined);
-                }
-                setWalkableMap(nextMap);
+                if (cancelled) return;
+                setLoadingDetail({ stage: 'readingFrames' });
+                const initialProfiles = await read(async () => {
+                    try {
+                        return await refreshReplayData(true);
+                    } catch (err) {
+                        if (liveStartupError && isReplayDatabaseNotReadyError(err)) throw liveStartupError;
+                        throw err;
+                    }
+                });
+                if (cancelled) return;
+                setLiveStatus(nextLiveStatus);
+                setWalkableMap({
+                    ...nextMap,
+                    characterSprites: mergeCharacterSprites(characterSpritesFromProfiles(initialProfiles), nextMap.characterSprites),
+                });
                 setSelectedAgentId(undefined);
                 setAgentDetailOpen(false);
                 setAgentRuntimeById({});
                 setFollowLatest(true);
             } catch (err) {
                 if (!cancelled) {
-                    setError(toErrorMessage(err));
+                    const detail = responseDetail(err) || toErrorMessage(err);
+                    setError(readingMap ? { mapError: detail } : detail);
                 }
             } finally {
                 if (!cancelled) {
@@ -3623,8 +3602,17 @@ function ReplaySession({
                     type="error"
                     showIcon
                     message={t('replay.pixel.error.title')}
-                    description={error}
+                    description={typeof error === 'string' ? error : (
+                        <Space direction="vertical">
+                            <span>{t('replay.pixel.error.restoreMap')}</span>
+                            <Text type="secondary">{error.mapError}</Text>
+                        </Space>
+                    )}
                 />
+                <Space wrap>
+                    {workspacePath && <Button type="primary" onClick={() => window.location.reload()}>{t('replay.pixel.error.retry')}</Button>}
+                    <Button onClick={() => navigate('/setup')}>{t('replay.pixel.error.openSetup')}</Button>
+                </Space>
             </div>
         );
     }
