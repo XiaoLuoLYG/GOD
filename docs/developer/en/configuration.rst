@@ -60,16 +60,16 @@ Common ports
      - GOD control room
    * - ``RUNTIME_AGENT_PORT``
      - ``19092``
-     - JiuwenClaw agent WebSocket
+     - JiuwenSwarm agent WebSocket
    * - ``RUNTIME_WEB_PORT``
      - ``20000``
-     - JiuwenClaw web service
+     - JiuwenSwarm web service
    * - ``RUNTIME_GATEWAY_PORT``
      - ``20001``
-     - JiuwenClaw gateway
+     - JiuwenSwarm gateway
    * - ``RUNTIME_UI_PORT``
      - ``6173``
-     - Runtime UI
+     - Optional JiuwenSwarm development UI (``RUNTIME_MODE=dev``)
 
 Browser opening
 ---------------

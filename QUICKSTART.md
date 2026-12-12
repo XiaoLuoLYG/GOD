@@ -94,7 +94,7 @@ If the browser did not open automatically, open that URL. You should see the pix
 ./scripts/god.sh status
 ```
 
-The backend and control room should be `up`. JiuwenSwarm services start when a resident uses the bundled runtime for skill selection or Ask.
+The backend and control room should be `up`. JiuwenSwarm services start when a resident uses JiuwenSwarm for skill selection or Ask.
 
 ### Choose an agent backend
 
@@ -102,9 +102,13 @@ Run `./scripts/god.sh configure` (`.\scripts\god.cmd configure` on Windows) to c
 
 | Wizard choice | What you need |
 | --- | --- |
-| **JiuwenSwarm** | GOD ships with the runtime. The launcher installs its dependencies on first use. Enter your model service details. |
+| **JiuwenSwarm** | Enter your model settings. GOD downloads and verifies JiuwenSwarm v0.2.10 on first use, installs its dependencies and reuses it on restart. |
 | **OpenAI-compatible API** | A model endpoint, key, and model name. Use a hosted or already-running local service. |
 | **Codex** | A recent Codex CLI and a local Codex sign-in. Run `codex login` if the wizard asks. Keep the GOD model settings for drafts and global summaries. [Install Codex CLI](https://learn.chatgpt.com/docs/codex/cli) |
+
+Only experiments that use JiuwenSwarm need the runtime download (about 43 MiB plus dependencies). GOD tries GitHub and then AtomGit, checks SHA-256 and caches it under `.god/jiuwen-*` in this checkout. If interrupted, run `start` again. To use an existing compatible source installation, set `RUNTIME_ROOT` to its absolute path before launching. Run `stop` before upgrading an existing checkout.
+
+JiuwenSwarm runs in `app` mode by default. The GOD control room includes everything needed to run the experiment. To use the separate JiuwenSwarm development UI on port 6173, set `RUNTIME_MODE=dev` in `.env` and run `restart`. This installs its additional frontend dependencies. Remove the setting and restart to return to the default.
 
 When Codex is missing or signed out, the wizard shows installation or sign-in steps. You can pick either of the other runtime options and continue. Click **Save and Resume Current Experiment** to apply a new default to the current run.
 

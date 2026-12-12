@@ -44,7 +44,7 @@ export default {
         residentRuntime: '默认居民运行时',
         jiuwenRuntime: 'JiuwenSwarm（默认）',
         apiRuntime: 'OpenAI 兼容 API',
-        jiuwenRuntimeHelp: '随 GOD 提供，启动器会在首次使用时安装所需依赖。请填写下方的模型服务配置。',
+        jiuwenRuntimeHelp: '填写下方模型配置即可。首次使用时自动下载并校验九问，之后直接复用。',
         apiRuntimeHelp: '直接连接下方的模型服务，填写服务地址、模型名和密钥即可。',
         installCodex: '安装 Codex CLI',
         codexFallback: '也可以选择 JiuwenSwarm 或 OpenAI 兼容 API 继续。',

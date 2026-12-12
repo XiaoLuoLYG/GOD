@@ -22,7 +22,7 @@ GOD 不只是模拟框架：
 1. 操作者在浏览器打开控制台。
 2. React/Vite 前端调用本地 FastAPI 后端。
 3. 后端从 ``.god/current_experiment.json`` 和 ``agentsociety/quick_experiments`` 读取当前实验。
-4. live experiment runner 通过本地 WebSocket 连接 JiuwenClaw。
+4. 实验按居民配置调用对应后端。使用九问的居民通过本地 WebSocket 连接 JiuwenSwarm。
 5. Pixel Town 写入 replay 数据，前端可以按 step 拖动和检查。
 
 主要目录
@@ -43,5 +43,5 @@ GOD 不只是模拟框架：
 ``agentsociety/custom/maps``
    可插拔地图包。
 
-``jiuwenclaw``
-   集成的 out-of-process agent runtime。
+``.god/jiuwen-*``
+   启动器校验后缓存在本地的可选 JiuwenSwarm 运行环境。

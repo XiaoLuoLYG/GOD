@@ -94,8 +94,7 @@ cd GOD
 ## 📜 License
 
 向 GOD 贡献内容，即表示你同意按 [Apache License 2.0](LICENSE) 授权你的贡献。
-集成的上游代码（`agentsociety/`、`jiuwenclaw/`）各自保留了它们的 LICENSE / NOTICE，
-对应子树仍受其约束。
+AgentSociety 的上游许可和声明保留在 `agentsociety/`。九问独立运行包包含上游许可、声明、源代码版本、GOD 补丁和打包脚本。
 
 ## 🛡️ 友善些
 

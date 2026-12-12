@@ -22,7 +22,7 @@ The normal local stack is:
 1. Operator opens the control room in the browser.
 2. The React/Vite frontend calls the local FastAPI backend.
 3. The backend reads the current experiment from ``.god/current_experiment.json`` and experiment files under ``agentsociety/quick_experiments``.
-4. The live experiment runner talks to JiuwenClaw over a local WebSocket.
+4. The runner calls the configured backend for each resident. JiuwenSwarm residents use a local WebSocket.
 5. Pixel Town writes replay data so the frontend can scrub and inspect each step.
 
 Primary repo areas
@@ -43,5 +43,5 @@ Primary repo areas
 ``agentsociety/custom/maps``
    Pluggable map packages.
 
-``jiuwenclaw``
-   Integrated out-of-process agent runtime.
+``.god/jiuwen-*``
+   Optional JiuwenSwarm installation, cached locally after verification.

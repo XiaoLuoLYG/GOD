@@ -23,7 +23,7 @@ macOS:
    git clone --depth 1 https://github.com/XiaoLuoLYG/GOD.git
    cd GOD
 
-这个仓库已经包含本地 GOD 栈需要的 AgentSociety 和 JiuwenClaw 集成目录。
+仓库包含 AgentSociety。选定的实验需要九问时，启动器才会下载 JiuwenSwarm。
 
 通过 start 安装
 ---------------
@@ -40,12 +40,15 @@ Windows PowerShell 使用：
 
    .\scripts\god.cmd start
 
-首次运行时，脚本会从 ``.env.example`` 创建 ``.env``，安装后端/runtime/前端依赖，打开 setup wizard，并等待你配置模型。
+首次运行时，脚本会从 ``.env.example`` 创建 ``.env``，安装前后端依赖并打开配置向导。
+
+第一次运行需要九问的实验时，启动器会下载指定版本的运行包，核验 SHA-256 后将依赖安装在 ``.god/jiuwen-*`` 下。
+如果已有兼容的源码目录，可以在启动前设置 ``RUNTIME_ROOT``。仅使用 OpenAI 兼容接口或 Codex 的实验会跳过下载。
 
 只安装依赖
 ----------
 
-如果只想检查或安装依赖，不打开完整 live 栈：
+执行以下命令可单独安装控制台、后端和当前实验需要的运行时。未选实验时只安装控制台和后端。
 
 .. code-block:: bash
 

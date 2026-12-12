@@ -23,7 +23,7 @@ Clone
    git clone --depth 1 https://github.com/XiaoLuoLYG/GOD.git
    cd GOD
 
-The repo contains the integrated AgentSociety and JiuwenClaw checkouts needed by the local GOD stack.
+The repository includes AgentSociety. The launcher downloads JiuwenSwarm only when a selected experiment needs it.
 
 Install by starting
 -------------------
@@ -40,12 +40,16 @@ On Windows PowerShell, use:
 
    .\scripts\god.cmd start
 
-On first run, the script creates ``.env`` from ``.env.example``, installs backend/runtime/frontend dependencies, opens the setup wizard, and waits for model configuration.
+On first run, the script creates ``.env`` from ``.env.example``, installs the backend and frontend, and opens the setup wizard.
+
+The first JiuwenSwarm experiment downloads a pinned archive, checks its SHA-256 digest and
+installs dependencies under ``.god/jiuwen-*``. Set ``RUNTIME_ROOT`` before startup to reuse a compatible checkout.
+Experiments using only OpenAI-compatible or Codex residents skip this download.
 
 Install only
 ------------
 
-To check or install dependencies without opening the full live stack:
+Setup installs the control room and any runtime required by the selected experiment. With no selection, only the control room and its backend are installed.
 
 .. code-block:: bash
 

@@ -1,7 +1,7 @@
 GOD Developer Docs
 ==================
 
-GOD combines a local control room, FastAPI backend, Pixel Town replay environment, and JiuwenClaw-backed agent runtime. These docs are for people who want to run, customize, or extend the GOD repo.
+GOD combines a local control room, FastAPI backend, Pixel Town replay environment, and a choice of resident backends, including JiuwenSwarm. These docs are for people who want to run, customize, or extend the GOD repo.
 
 .. note::
 

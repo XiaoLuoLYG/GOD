@@ -1,7 +1,7 @@
 GOD 开发者文档
 ==============
 
-GOD 把本地控制台、FastAPI 后端、Pixel Town 回放环境和 JiuwenClaw Agent runtime 组合成一个可操作的 agent society 产品。这份文档面向想运行、定制或扩展 GOD 仓库的人。
+GOD 提供本地控制台、FastAPI 后端和 Pixel Town 回放环境，居民可以使用九问等多种后端。这份文档介绍如何运行、定制和扩展 GOD。
 
 .. note::
 

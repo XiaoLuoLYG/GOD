@@ -60,16 +60,16 @@ GOD 把机器配置和实验选择分开管理。
      - GOD 控制台
    * - ``RUNTIME_AGENT_PORT``
      - ``19092``
-     - JiuwenClaw agent WebSocket
+     - JiuwenSwarm agent WebSocket
    * - ``RUNTIME_WEB_PORT``
      - ``20000``
-     - JiuwenClaw web 服务
+     - JiuwenSwarm web 服务
    * - ``RUNTIME_GATEWAY_PORT``
      - ``20001``
-     - JiuwenClaw gateway
+     - JiuwenSwarm gateway
    * - ``RUNTIME_UI_PORT``
      - ``6173``
-     - Runtime UI
+     - 可选的九问开发界面（``RUNTIME_MODE=dev``）
 
 浏览器打开
 ----------

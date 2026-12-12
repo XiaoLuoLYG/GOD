@@ -45,6 +45,46 @@ def check_frontend_install(root: Path, frontend: Path) -> None:
     assert not marker.exists(), "startup reused dependencies from the previous lockfile"
 
 
+def check_optional_runtime(root: Path, fixture: Path) -> None:
+    # Use small local projects so both native launchers can exercise uv without downloading Jiuwen.
+    scripts = fixture / "scripts"
+    shutil.copyfile(root / "scripts/god_frontend_deps.mjs", scripts / "god_frontend_deps.mjs")
+    (fixture / ".env.example").write_text("GOD_BACKEND_HOST=127.0.0.1\n")
+    resolver = Path("packages/agentsociety2/agentsociety2/agent/brains/config.py")
+    (fixture / resolver).parent.mkdir(parents=True)
+    shutil.copyfile(root / "agentsociety" / resolver, fixture / resolver)
+    config = fixture / "quick_experiments/hypothesis_god_town/experiment_1/init/init_config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"agents":[{"agent_type":"JiuwenClawAgent"}]}')
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GOD_", "RUNTIME_", "LIVE_WORKSPACE_PATH"))}
+    env.update(BACKEND_ROOT=str(fixture), UV_PROJECT_ENVIRONMENT=".custom", npm_config_offline="true")
+    digest = (scripts / "jiuwen-runtime.sha256").read_text().split()[0]
+    runtime = fixture / ".god" / ("jiuwen-" + digest[:12])
+    runtime.mkdir(parents=True)
+    for project in (fixture, runtime):
+        (project / "pyproject.toml").write_text('[project]\nname="fixture"\nversion="0.1"\nrequires-python=">=3.11"\n')
+        subprocess.run(["uv", "lock"], env=env, cwd=project, check=True, timeout=60)
+    from god_runtime import REQUIRED
+
+    for name in REQUIRED:
+        path = runtime / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    (runtime / (".god-" + digest)).touch()
+    installer = (root / "scripts/god_runtime.py").read_text(encoding="utf-8")
+    (scripts / "god_runtime.py").write_text(
+        installer + '\nPIN.with_name("installer").write_text(sys.prefix, encoding="utf8")\n', encoding="utf-8"
+    )
+    command = ["cmd.exe", "/d", "/c", r"scripts\god.cmd"] if os.name == "nt" else ["bash", "scripts/god.sh"]
+    marker = scripts / "installer"
+    subprocess.run([*command, "setup"], env=env, cwd=fixture, check=True, timeout=90)
+    assert not marker.exists(), "setup before choosing an experiment fetched Jiuwen"
+    env["GOD_EXPERIMENT"] = "god_town"
+    subprocess.run([*command, "setup"], env=env, cwd=fixture, check=True, timeout=90)
+    assert Path(marker.read_text(encoding="utf8")).resolve() == (fixture / ".custom").resolve()
+    assert (runtime / ".custom").exists(), "explicit Jiuwen setup did not install its runtime"
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     windows = os.name == "nt"
@@ -57,8 +97,9 @@ def main() -> None:
         check_frontend_install(root, fixture / "frontend")
         scripts = fixture / "scripts"
         scripts.mkdir()
-        for name in ("god.sh", "god.ps1", "god.cmd"):
+        for name in ("god.sh", "god.ps1", "god.cmd", "jiuwen-runtime.sha256"):
             shutil.copyfile(root / "scripts" / name, scripts / name)
+        check_optional_runtime(root, fixture)
         screen_dir = fixture / "screen"
         screen_dir.mkdir(mode=0o700)
         names = (
