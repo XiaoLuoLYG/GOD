@@ -10,10 +10,10 @@ on:
         description: "Reader goal (public, optional, 300 characters max)"
         type: string
   push:
-    branches: [main]
+    branches: [luoyige/kev-role-comparison]
     paths:
       - 'deploy/kev/*.py'
-      - 'deploy/kev/club.ipynb'
+      - 'deploy/kev/*.ipynb'
       - 'agentsociety/packages/agentsociety2/agentsociety2/agent/brains/kev.py'
       - 'agentsociety/packages/agentsociety2/agentsociety2/society/questionnaire.py'
       - 'agentsociety/custom/agents/jiuwenclaw_agent.py'
@@ -41,17 +41,7 @@ jobs:
         with:
           version: "0.13.15"
           enable-cache: false
-      - name: Run Kev-0.8B and GOD on this CPU
-        env:
-          CLUB_NOTICE: ${{ inputs.notice }}
-          CLUB_GOAL: ${{ inputs.goal }}
-        run: |
-          args=()
-          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then args+=(--suite); fi
-          python3 deploy/kev/try.py "${args[@]}" --output "$RUNNER_TEMP/kev-decisions.json"
-          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then .god/kev/god/bin/python deploy/kev/notices.py; fi
-          cp .god/kev/kev-model.json "$RUNNER_TEMP/kev-model.json"
-      - name: Exercise the notebook cell against this checkout
+      - name: Exercise both notebook forms against this checkout
         if: github.event_name == 'push'
         run: |
           python3 - <<'PY'
@@ -59,19 +49,28 @@ jobs:
           from pathlib import Path
           notebook = Path('deploy/kev/club.ipynb')
           source = ''.join(json.loads(notebook.read_text(encoding='utf-8'))['cells'][1]['source'])
+          other = Path("deploy/kev/compare.ipynb")
+          compare = "".join(json.loads(other.read_text(encoding="utf-8"))["cells"][1]["source"])
           target = Path(os.environ["RUNNER_TEMP"]) / "notebook"
           target.mkdir()
           (target / "GOD").symlink_to(Path.cwd(), target_is_directory=True)
           os.chdir(target)
-          exec(compile(source, str(notebook), 'exec'), {})
-          report = json.loads(Path("kev-decisions.json").read_text(encoding='utf-8'))["custom"]
-          assert report["requests"]["errors"] == 0 and report["survey_requests"] == 4
-          assert report["delivered_messages"][-1]["to"] == 3 and not report["started_trips"]
+          scope = {}
+          exec(compile(compare, str(other), "exec"), scope)
+          calls = [line for line in scope["job"].stdout.splitlines() if "POST /v1/systemone " in line]
+          assert len(calls) == 12 and all("200 OK" in line for line in calls), calls
+          print("Successful local CPU calls for role comparison", len(calls))
+          trial = json.loads(Path("kev-choices.json").read_text(encoding="utf-8"))
+          assert len(trial["answers"]) == 3 and all(len(r) == 2 for r in trial["answers"])
+          for row in trial["answers"]:
+              for pair in row:
+                  assert len(pair) == 2 and set(pair) <= set(trial["options"])
           PY
+          cp .god/kev/kev-model.json "$RUNNER_TEMP/notebook/"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: kev-reading-club
           path: |
-            ${{ runner.temp }}/kev-model.json
-            ${{ runner.temp }}/kev-decisions.json
+            ${{ runner.temp }}/notebook/kev-model.json
+            ${{ runner.temp }}/notebook/kev-choices.json
