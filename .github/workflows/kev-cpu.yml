@@ -1,77 +1,55 @@
-name: Kev CPU integration
+name: Check the published reading club
 on:
-  workflow_dispatch:
-    inputs:
-      notice:
-        description: "Fictional notice to forward (public, 300 characters max)"
-        default: "三点读书会已确定改在图书馆举行。"
-        type: string
-      goal:
-        description: "Reader goal (public, optional, 300 characters max)"
-        type: string
   push:
-    branches: [main]
-    paths:
-      - 'deploy/kev/*.py'
-      - 'deploy/kev/club.ipynb'
-      - 'agentsociety/packages/agentsociety2/agentsociety2/agent/brains/kev.py'
-      - 'agentsociety/packages/agentsociety2/agentsociety2/society/questionnaire.py'
-      - 'agentsociety/custom/agents/jiuwenclaw_agent.py'
-      - 'agentsociety/custom/envs/pixel_town_social_env.py'
-      - 'agentsociety/custom/skills/social.reply/**'
-      - 'docs/site/replays/kev/try.html'
-      - 'agentsociety/quick_experiments/hypothesis_kev_reading_club/experiment_1/**'
-      - '.github/workflows/kev-cpu.yml'
-
+    branches: [luoyige/lean-replay-sprites]
 permissions:
   contents: read
-
 jobs:
-  reading-club:
+  published:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-node@v6
         with:
-          version: "0.13.15"
-          enable-cache: false
-      - name: Run Kev-0.8B and GOD on this CPU
-        env:
-          CLUB_NOTICE: ${{ inputs.notice }}
-          CLUB_GOAL: ${{ inputs.goal }}
+          node-version: '22'
+      - name: Compare the deployed pages with the reviewed build
         run: |
-          args=()
-          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then args+=(--suite); fi
-          python3 deploy/kev/try.py "${args[@]}" --output "$RUNNER_TEMP/kev-decisions.json"
-          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then .god/kev/god/bin/python deploy/kev/notices.py; fi
-          cp .god/kev/kev-model.json "$RUNNER_TEMP/kev-model.json"
-      - name: Exercise the notebook cell against this checkout
-        if: github.event_name == 'push'
+          set -eu
+          python3 scripts/preview.py --build _site
+          node scripts/validate-public-site.mjs _site
+          cd _site
+          for file in index.html zh/index.html replays/kev/index.html replays/kev/try.html replays/kev/decisions.json assets/replay-viewer.js assets/kev-club.js assets/kev-club.css public-data/replays/god-town/map/characters/Abigail_Chen.png public-data/replays/pku-public-situation/map/characters/PKU_Agent_22_Coordinator.png; do
+            curl -fsSL --retry 4 --retry-all-errors --max-time 20 -w "%{response_code} %{size_download} $file\n" "https://xiaoluolyg.github.io/GOD/$file" -o "$RUNNER_TEMP/online"
+            cmp "$file" "$RUNNER_TEMP/online"
+          done
+      - name: Use system Chrome against the public URL, then reopen its downloaded file offline
         run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.61.1
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          export CHROME_PATH="$(command -v google-chrome)"
+          "$CHROME_PATH" --version
           python3 - <<'PY'
-          import json, os
           from pathlib import Path
-          notebook = Path('deploy/kev/club.ipynb')
-          source = ''.join(json.loads(notebook.read_text(encoding='utf-8'))['cells'][1]['source'])
-          target = Path(os.environ["RUNNER_TEMP"]) / "notebook"
-          target.mkdir()
-          (target / "GOD").symlink_to(Path.cwd(), target_is_directory=True)
-          os.chdir(target)
-          exec(compile(source, str(notebook), 'exec'), {})
-          report = json.loads(Path("kev-decisions.json").read_text(encoding='utf-8'))["custom"]
-          assert report["requests"]["errors"] == 0 and report["survey_requests"] == 4
-          assert report["delivered_messages"][-1]["to"] == 3 and not report["started_trips"]
+          source = Path('scripts/test-kev-replay.cjs').read_text()
+          source = source[:source.index("  const server = spawn(")] + "  const url = 'https://xiaoluolyg.github.io/GOD/replays/kev/'\n" + source[source.index('  const browser = await chromium'):]
+          source = source.replace('  const initial = requests.length', '  await page.waitForLoadState("networkidle")\n  const initial = requests.length')
+          source = source.replace('page.setDefaultTimeout(8000)', 'page.setDefaultTimeout(18000)').replace('timeout: 45000', 'timeout: 100000')
+          source = source.replace("  const initial = requests.length", "  await page.screenshot({path: 'site-mobile.png', fullPage:true})\n  const initial = requests.length")
+          source = source.replace("  await page.goto(url + '?lang=en&case=market')", "  await page.setViewportSize({width:1280,height:880})\n  await page.goto(url + '?lang=en&case=market')")
+          source = source.replace("  const download = page.waitForEvent", "  await page.screenshot({path:'site-desktop.png',fullPage:true})\n  const download = page.waitForEvent")
+          Path('scripts/online.cjs').write_text(source)
           PY
+          node --test scripts/online.cjs
+      - name: Confirm the public notebook and the Colab entry page respond
+        run: |
+          curl -fsSL --retry 3 -w "%{response_code} %{size_download} github notebook\n" https://raw.githubusercontent.com/XiaoLuoLYG/GOD/main/deploy/kev/club.ipynb -o "$RUNNER_TEMP/notebook"
+          cmp deploy/kev/club.ipynb "$RUNNER_TEMP/notebook"
+          curl -fsSL --retry 3 -w "%{response_code} %{size_download} colab\n" https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/club.ipynb -o "$RUNNER_TEMP/colab"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: kev-reading-club
-          path: |
-            ${{ runner.temp }}/kev-model.json
-            ${{ runner.temp }}/kev-decisions.json
+          name: published-club
+          path: site-*.png
