@@ -203,9 +203,8 @@ def _manifest_path_for_dir(path: Path) -> Path | None:
     return None
 
 
-def resolve_manifest_path(map_id: str | None = None, root: Path | None = None) -> Path:
-    root = root or agentsociety_root()
-    requested = str(map_id or DEFAULT_MAP_ID).strip() or DEFAULT_MAP_ID
+def find_manifest_path(requested: str, root: Path) -> Path | None:
+    """Look up an exact map ID without falling back to the default map."""
     for root_path in map_package_roots(root):
         direct_dir = root_path / requested
         direct_manifest = _manifest_path_for_dir(direct_dir)
@@ -226,6 +225,15 @@ def resolve_manifest_path(map_id: str | None = None, root: Path | None = None) -
             if str(manifest.get("map_id") or package_dir.name) == requested:
                 return manifest_path.resolve()
 
+    return None
+
+
+def resolve_manifest_path(map_id: str | None = None, root: Path | None = None) -> Path:
+    root = root or agentsociety_root()
+    requested = str(map_id or DEFAULT_MAP_ID).strip() or DEFAULT_MAP_ID
+    manifest = find_manifest_path(requested, root)
+    if manifest is not None:
+        return manifest
     if requested != DEFAULT_MAP_ID:
         return resolve_manifest_path(DEFAULT_MAP_ID, root)
 

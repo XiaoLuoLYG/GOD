@@ -528,7 +528,7 @@ export default function SetupPage() {
                 GOD_FRONTEND_PORT: payload.model_config.GOD_FRONTEND_PORT?.value || '5174',
                 GOD_AGENT_BACKEND: payload.model_config.GOD_AGENT_BACKEND?.value || 'jiuwenclaw',
             });
-            void loadLatestDraft(false);
+            void loadLatestDraft(false, requestedMapExists);
             return payload;
         } catch (error) {
             messageApi.error(copy('messages.loadStatusFailed', { error: errorText(error) }));
@@ -705,7 +705,7 @@ export default function SetupPage() {
         }
     };
 
-    const loadLatestDraft = async (navigateToDraft = false) => {
+    const loadLatestDraft = async (navigateToDraft = false, preserveMapSelection = false) => {
         try {
             const response = await fetchCustom('/api/v1/god/setup/latest-draft');
             if (response.status === 404) {
@@ -722,6 +722,8 @@ export default function SetupPage() {
                 return false;
             }
             setLatestDraftAvailable(true);
+            // A Map Studio link takes priority. The previous draft is still available via Resume.
+            if (preserveMapSelection) return true;
             setDraft((current) => (!current || navigateToDraft ? nextDraft : current));
             if (payload.basics) {
                 const latestMatchesUiLanguage = payload.basics.language === localizedDefaultBasics.language;

@@ -130,6 +130,28 @@ def _has_route(
     return False
 
 
+def test_publish_preview_preserves_existing_packages_and_declared_ids(monkeypatch, tmp_path):
+    _configure_tmp_god(monkeypatch, tmp_path)
+    root = tmp_path / "agentsociety"
+    maps = root / "custom/maps"
+    app = FastAPI()
+    app.include_router(map_studio.router)
+    client = TestClient(app)
+    url = "/api/v1/god/map-studio/publish-preview"
+    preview = client.get(url, params={"map_id": "Moon Tower"}).json()
+    assert preview == {"requested_map_id": "moon_tower", "map_id": "moon_tower", "renamed": False}
+    assert not maps.exists()
+    assert client.get(url, params={"map_id": "!!"}).status_code == 422
+
+    (maps / "moon_tower").mkdir(parents=True)
+    existing = root / "custom/generated_maps/old_name"
+    existing.mkdir(parents=True)
+    (existing / "map.yaml").write_text("map_id: moon_tower_2\n", encoding="utf-8")
+    preview = client.get(url, params={"map_id": "moon_tower"}).json()
+    assert preview == {"requested_map_id": "moon_tower", "map_id": "moon_tower_3", "renamed": True}
+    assert not (maps / "moon_tower_3").exists()
+
+
 def test_map_studio_draft_patch_publish_and_setup_visibility(monkeypatch, tmp_path):
     _configure_tmp_god(monkeypatch, tmp_path)
     _write_default_map_root(tmp_path)
@@ -179,11 +201,22 @@ def test_map_studio_draft_patch_publish_and_setup_visibility(monkeypatch, tmp_pa
     assert published.renamed is False
     assert Path(published.package_path).name == "moon_tower"
 
+    # A second tab took the previewed name. Never publish under an unconfirmed ID.
+    with pytest.raises(HTTPException) as conflict:
+        anyio.run(
+            map_studio.publish_draft,
+            created.draft_id,
+            PublishDraftRequest(map_id="moon_tower", expected_map_id="moon_tower"),
+        )
+    assert conflict.value.status_code == 409
+    assert not Path(published.package_path).with_name("moon_tower_2").exists()
+
     renamed = anyio.run(
         map_studio.publish_draft,
         created.draft_id,
-        PublishDraftRequest(map_id="moon_tower"),
+        PublishDraftRequest(map_id="moon_tower", expected_map_id="moon_tower_2"),
     )
+    assert renamed.setup_url == "/setup?map_id=moon_tower_2"
 
     assert renamed.map_id == "moon_tower_2"
     assert renamed.requested_map_id == "moon_tower"
@@ -192,6 +225,7 @@ def test_map_studio_draft_patch_publish_and_setup_visibility(monkeypatch, tmp_pa
 
     status = anyio.run(god_setup.setup_status)
     by_id = {item["map_id"]: item for item in status["maps"]}
+    assert by_id["moon_tower_2"]["validation_status"]["ok"] is True
     assert by_id["moon_tower"]["validation_status"]["ok"] is True
     assert by_id["moon_tower"]["display_name"] == "moon_tower"
 

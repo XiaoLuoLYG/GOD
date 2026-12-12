@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw, UnidentifiedImageError
 import yaml
 
 from agentsociety2.backend.services.map_packages import (
+    find_manifest_path,
     generated_maps_root,
     maps_root,
     safe_resolve,
@@ -126,11 +127,15 @@ def _merge_collision_overrides(
     return _normalized_collision_edits([*existing, *(edits or [])])
 
 
-def sanitize_map_id(value: str, fallback: str = "generated_map") -> str:
+def _normalized_map_id(value: str) -> str:
     text = str(value or "").strip().lower()
     text = re.sub(r"[^a-z0-9_\-\u4e00-\u9fff]+", "_", text)
     text = re.sub(r"_+", "_", text).strip("_-")
-    return text[:48] or f"{fallback}_{uuid.uuid4().hex[:8]}"
+    return text[:48]
+
+
+def sanitize_map_id(value: str, fallback: str = "generated_map") -> str:
+    return _normalized_map_id(value) or f"{fallback}_{uuid.uuid4().hex[:8]}"
 
 
 def drafts_root(root: Path) -> Path:
@@ -976,31 +981,37 @@ def validate_draft(*, root: Path, draft_id: str) -> dict[str, Any]:
     return state
 
 
-def _unique_publish_path(root: Path, requested_map_id: str) -> tuple[str, Path]:
-    base = sanitize_map_id(requested_map_id, "generated_map")
-    published_root = maps_root(root)
-    published_root.mkdir(parents=True, exist_ok=True)
+def preview_publish_id(root: Path, requested: str) -> dict[str, Any]:
+    base = _normalized_map_id(requested)
+    if not base:
+        raise HTTPException(status_code=422, detail="Enter a map ID with letters or numbers.")
     map_id = base
     suffix = 2
-    while (published_root / map_id).exists():
-        map_id = f"{base}_{suffix}"
+    while os.path.lexists(maps_root(root) / map_id) or find_manifest_path(map_id, root):
+        ending = f"_{suffix}"
+        map_id = base[:48 - len(ending)] + ending
         suffix += 1
-    return map_id, published_root / map_id
+    return {"requested_map_id": base, "map_id": map_id, "renamed": map_id != base}
 
 
-def publish_draft(*, root: Path, draft_id: str, map_id: str | None = None) -> dict[str, Any]:
+def publish_draft(
+    *, root: Path, draft_id: str, map_id: str | None = None, expected_map_id: str | None = None,
+) -> dict[str, Any]:
     state = validate_draft(root=root, draft_id=draft_id)
     validation = state.get("validation") or {}
     if not validation.get("ok"):
         raise HTTPException(status_code=400, detail={"message": "Draft validation failed", "validation": validation})
     source = draft_package_path(root, draft_id)
-    requested_map_id = sanitize_map_id(map_id or str(state.get("map_id") or draft_id), "generated_map")
-    publish_map_id, target = _unique_publish_path(root, requested_map_id)
-    shutil.copytree(
-        source,
-        target,
-        ignore=shutil.ignore_patterns("draft.json"),
-    )
+    preview = preview_publish_id(root, map_id or str(state.get("map_id") or draft_id))
+    publish_map_id = preview["map_id"]
+    target = maps_root(root) / publish_map_id
+    conflict = "Map ID changed. Review the new ID before publishing."
+    if expected_map_id is not None and expected_map_id != publish_map_id:
+        raise HTTPException(status_code=409, detail=conflict)
+    try:
+        shutil.copytree(source, target, ignore=shutil.ignore_patterns("draft.json"))
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=conflict) from exc
     manifest_path = target / "map.yaml"
     manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
     manifest["map_id"] = publish_map_id
@@ -1021,9 +1032,7 @@ def publish_draft(*, root: Path, draft_id: str, map_id: str | None = None) -> di
         shutil.rmtree(target, ignore_errors=True)
         raise HTTPException(status_code=400, detail={"message": "Published package validation failed", "validation": validation.as_dict()})
     return {
-        "map_id": publish_map_id,
-        "requested_map_id": requested_map_id,
-        "renamed": publish_map_id != requested_map_id,
+        **preview,
         "package_path": str(target),
         "manifest_path": str(manifest_path),
         "validation": validation.as_dict(),

@@ -84,6 +84,8 @@ type MapDraft = {
     warnings: string[];
 };
 
+type PublishPreview = { map_id: string; requested_map_id: string; renamed: boolean };
+
 type PublishResponse = {
     map_id: string;
     setup_url: string;
@@ -178,6 +180,38 @@ export default function MapStudioPage() {
     const [generationError, setGenerationError] = useState('');
     const [published, setPublished] = useState<PublishResponse | null>(null);
     const [publishMapId, setPublishMapId] = useState('');
+    const [preview, setPreview] = useState<PublishPreview | null>(null);
+    const [previewError, setPreviewError] = useState<string>();
+    const [previewAttempt, retryPreview] = React.useReducer((attempt) => attempt + 1, 0);
+    const requestedId = publishMapId.trim() || draft?.map_id;
+    useEffect(() => {
+        setPreview(null);
+        setPreviewError(undefined);
+        if (!requestedId || published) return;
+        const controller = new AbortController();
+        const timer = window.setTimeout(async () => {
+            try {
+                const query = new URLSearchParams({ map_id: requestedId });
+                const response = await fetchCustom(`/api/v1/god/map-studio/publish-preview?${query}`, {
+                    signal: controller.signal, cache: 'no-store',
+                });
+                if (response.status === 422) {
+                    if (!controller.signal.aborted) setPreviewError('invalidId');
+                    return;
+                }
+                if (!response.ok) throw new Error(String(response.status));
+                const result: PublishPreview = await response.json();
+                if (!controller.signal.aborted) setPreview(result);
+            } catch {
+                if (!controller.signal.aborted) setPreviewError('checkFailed');
+            }
+        }, 250);
+        return () => {
+            window.clearTimeout(timer);
+            controller.abort();
+        };
+    }, [requestedId, previewAttempt, published]);
+
     const [draggingId, setDraggingId] = useState<string | null>(null);
     const imageRef = useRef<HTMLImageElement | null>(null);
     const language = i18n.language || 'zh';
@@ -437,6 +471,7 @@ export default function MapStudioPage() {
                 body: JSON.stringify(payload),
             });
             setDraft(next);
+            setPublished(null);
             setCollisionEdits([]);
             setCollisionStrokes([]);
             messageApi.success(copy('messages.saved'));
@@ -464,15 +499,22 @@ export default function MapStudioPage() {
     };
 
     const publishDraft = async () => {
-        if (!draft) return;
+        if (!draft || !preview || publishing) return;
         setPublishing(true);
         try {
-            const result = await fetchJson<PublishResponse>(`/api/v1/god/map-studio/drafts/${encodeURIComponent(draft.draft_id)}/publish`, {
+            const response = await fetchCustom(`/api/v1/god/map-studio/drafts/${encodeURIComponent(draft.draft_id)}/publish`, {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ map_id: publishMapId || draft.map_id }),
+                body: JSON.stringify({ map_id: requestedId, expected_map_id: preview.map_id }),
             });
-            setPublished(result);
+            if (response.status === 409) {
+                messageApi.warning(copy('validate.taken'));
+                setPreview(null);
+                retryPreview();
+                return;
+            }
+            if (!response.ok) throw new Error(copy('validate.publishFailed', { status: response.status }));
+            setPublished(await response.json());
             messageApi.success(copy('messages.published'));
         } catch (error) {
             messageApi.error(toErrorText(error));
@@ -521,6 +563,7 @@ export default function MapStudioPage() {
                 body: JSON.stringify({ image_config: imageConfigPayload() }),
             });
             setDraft(next);
+            setPublished(null);
             setCollisionEdits([]);
             setCollisionStrokes([]);
             setImageConfig((current) => ({ ...current, image_api_key: '' }));
@@ -966,11 +1009,31 @@ export default function MapStudioPage() {
                                                     : draft.validation.errors.join(' ')
                                             }
                                         />
+                                        {preview && !published && (
+                                            <Alert
+                                                type={preview.renamed ? 'warning' : 'info'}
+                                                showIcon
+                                                message={copy('validate.finalId', { map: preview.map_id })}
+                                                description={preview.renamed && copy('validate.duplicate', { map: preview.requested_map_id })}
+                                            />
+                                        )}
+                                        {previewError && (
+                                            <Alert type="error" message={copy(`validate.${previewError}`)}
+                                                action={previewError === 'checkFailed' && (
+                                                    <Button size="small" onClick={retryPreview}>{copy('validate.retry')}</Button>
+                                                )}
+                                            />
+                                        )}
                                         <div className="map-studio-validation-actions">
                                             <Input
                                                 addonBefore={copy('validate.mapId')}
                                                 value={publishMapId}
-                                                onChange={(event) => setPublishMapId(event.target.value)}
+                                                disabled={publishing}
+                                                aria-label={copy('validate.mapId')}
+                                                onChange={(event) => {
+                                                    setPublished(null);
+                                                    setPublishMapId(event.target.value);
+                                                }}
                                             />
                                             <Space wrap>
                                                 <Button loading={saving} onClick={validateDraft}>
@@ -981,7 +1044,7 @@ export default function MapStudioPage() {
                                                         type="primary"
                                                         icon={<CheckCircleOutlined />}
                                                         loading={publishing}
-                                                        disabled={!draft.validation.ok}
+                                                        disabled={!draft.validation.ok || !preview || !!published || saving || generating}
                                                         onClick={publishDraft}
                                                     >
                                                         {copy('validate.publish')}
@@ -1006,7 +1069,7 @@ export default function MapStudioPage() {
                                                     <Button
                                                         size="small"
                                                         type="primary"
-                                                        onClick={() => navigate(`/setup?map_id=${encodeURIComponent(published.map_id)}`)}
+                                                        onClick={() => navigate(published.setup_url)}
                                                     >
                                                         {copy('validate.useInSetup')}
                                                     </Button>
