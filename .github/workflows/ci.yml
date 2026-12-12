@@ -204,3 +204,11 @@ jobs:
 
       - name: Build frontend
         run: npm run build --prefix agentsociety/frontend
+
+      - name: Check Setup recovery in Chrome
+        env:
+          NODE_PATH: ${{ runner.temp }}/god-browser/node_modules
+        run: |
+          npm install --prefix "$RUNNER_TEMP/god-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.61.1
+          export CHROME_PATH="$(command -v google-chrome)"
+          node --test agentsociety/frontend/scripts/test-setup-browser.cjs
