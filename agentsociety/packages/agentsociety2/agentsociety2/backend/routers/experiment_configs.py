@@ -546,9 +546,12 @@ async def get_init_config(
     workspace_path: str = Query(..., description="Workspace root path"),
 ) -> InitConfigResponse:
     config_path = _init_config_path(workspace_path, hypothesis_id, experiment_id)
-    config = _load_init_config(config_path)
-    context = _load_experiment_context(config_path, config)
     experiment = _experiment_path(workspace_path, hypothesis_id, experiment_id)
+    return _config_response(config_path, _load_init_config(config_path), experiment)
+
+
+def _config_response(config_path: Path, config: dict[str, Any], experiment: Path) -> InitConfigResponse:
+    context = _load_experiment_context(config_path, config)
     map_id = launch_map_id(experiment) or _map_id_from_config(config, context)
     return InitConfigResponse(
         config=config,
@@ -570,9 +573,11 @@ async def put_init_config(
     _normalize_init_config_agents(config)
     validated = _validate_init_config(config)
     _ensure_unique_agent_ids(validated)
+    experiment = _experiment_path(workspace_path, hypothesis_id, experiment_id)
+    response = _config_response(config_path, validated, experiment)
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(json.dumps(validated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return InitConfigResponse(config=validated, path=str(config_path))
+    return response
 
 
 @router.post("/{hypothesis_id}/{experiment_id}/agents/import-preview", response_model=ImportPreviewResponse)

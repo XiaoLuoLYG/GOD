@@ -464,3 +464,9 @@ def test_get_init_config_returns_experiment_context_and_map_locations(monkeypatc
     }
     assert response.map_id == "test_map"
     assert response.map_locations == [{"id": "lab", "name": "Lab"}]
+
+    # The embedded Role Studio replaces its locations from each save response.
+    saved = anyio.run(put_init_config, "1", "1", response.config, str(tmp_path))
+    assert saved.map_locations == response.map_locations
+    assert saved.map_id == response.map_id
+    assert saved.experiment_context == response.experiment_context
