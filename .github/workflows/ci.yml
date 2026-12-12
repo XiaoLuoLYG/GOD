@@ -211,4 +211,4 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/god-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.61.1
           export CHROME_PATH="$(command -v google-chrome)"
-          node --test agentsociety/frontend/scripts/test-setup-browser.cjs
+          node --test agentsociety/frontend/scripts/test-setup-browser.cjs scripts/test-kev-replay.cjs

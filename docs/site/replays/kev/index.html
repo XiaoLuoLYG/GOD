@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Kev · GOD</title>
+    <meta name="description" content="Type a book club notice for Lin, then follow real Kev-0.8B decisions across four residents.">
+    <link rel="stylesheet" href="../../assets/site.css">
+    <link rel="stylesheet" href="../../assets/kev-club.css">
+  </head>
+  <body class="replay-page club" data-site-root="../../" data-replay-slug="kev" data-data-root="../../public-data/replays/god-town/">
+    <header class="site-header">
+      <nav class="nav" aria-label="Main navigation">
+        <a class="brand" href="../../index.html"><img src="../../assets/logo_no_bg.png" alt="">GOD</a>
+        <div class="nav-links">
+          <a data-nav href="../../replays/">Replays</a>
+          <a data-nav href="../../map-packs/">Map Packs</a>
+          <a data-nav href="../../agent-packs/">Agent Packs</a>
+          <a data-nav href="../../experiments/">Experiments</a>
+          <a class="nav-cta" href="https://github.com/XiaoLuoLYG/GOD">GitHub</a>
+          <a class="language-toggle" data-language-toggle href="?lang=zh" aria-label="切换到中文">中文</a>
+        </div>
+      </nav>
+    </header>
+
+    <main>
+      <section class="replay-hero">
+        <h1 data-zh="换条通知，小林会出发吗？">Will Lin leave for the book club?</h1>
+        <p class="hero-line" data-zh="给小林写一句读书会通知，看看他会怎么选。前后改口的消息容易误判。">Try a short notice sent directly to Lin. Reversals can be misread.</p>
+        <iframe id="local" title="Try a short notice" referrerpolicy="no-referrer"></iframe>
+        <div class="local-links">
+          <a href="try.html" download="GOD-Kev.html" data-zh="保存离线版 · 约 10 KB">Save offline · 10 KB</a>
+          <a href="#drop" data-zh="用完整版运行自己的通知 ↓">Run a full simulation ↓</a>
+        </div>
+        <div class="run-title">
+          <h2 data-zh="Kev-0.8B 实测回放">Recorded Kev-0.8B runs</h2>
+          <span data-zh="这里是四位居民的五轮原始记录，不随上方输入改变。">Four residents, five rounds. Your text above leaves these runs unchanged.</span>
+        </div>
+        <div class="cases" role="group" aria-label="Scenario" id="cases"></div>
+      </section>
+
+      <section class="replay-shell">
+        <div class="replay-stage">
+          <div class="map-toolbar">
+            <strong data-zh="读书会 · 消息和行动">Book club · Messages and actions</strong>
+            <span class="status-pill" data-replay-status data-i18n="loading">Loading</span>
+          </div>
+          <ol id="events"></ol>
+          <div class="timeline-controls">
+            <button class="button button--small" type="button" data-play-toggle data-i18n="play">Play</button>
+            <input type="range" min="0" max="4" value="4" data-step-range aria-label="Replay step">
+            <strong data-step-label></strong>
+          </div>
+          <details data-town-map>
+            <summary data-zh="在小镇地图上看位置">Show positions on the town map</summary>
+            <span data-map-error role="alert"></span>
+            <div class="map-wrap"><canvas data-map-canvas width="1200" height="800"></canvas><div id="markers"></div></div>
+          </details>
+        </div>
+        <aside class="replay-panel">
+          <section class="panel-section">
+            <div class="profile"><span class="sprite s3"></span><h2 id="outcome" aria-live="polite"></h2></div>
+            <p id="explanation"></p>
+            <div id="scores"></div>
+            <div id="tune" hidden>
+              <label for="threshold"><span data-zh="试调出发门槛">Try a departure threshold</span> <output id="value"></output></label>
+              <input id="threshold" type="range" min="0" max="1" step="0.01">
+              <p id="estimate" aria-live="polite"></p>
+              <small data-zh="只用已有分数重算这一步，原回放不变。">Uses recorded scores for this decision only. The replay stays intact.</small>
+            </div>
+          </section>
+          <section class="panel-section" id="cost"></section>
+        </aside>
+      </section>
+      <div class="club-tail">
+        <p id="source"></p>
+        <details id="survey">
+          <summary data-zh="四位居民怎么回答问卷？">How did each resident answer the survey?</summary>
+          <p data-zh="这是五轮之后的自报。是否真的送达、出发，请看上方回执。">These are self-reports after five turns. The timeline shows actual deliveries and trips.</p>
+          <table>
+            <thead><tr><th data-zh="居民">Resident</th><th data-zh="还需要确认吗？">Need confirmation?</th><th data-zh="下一步打算">Next plan</th></tr></thead>
+            <tbody id="answers"></tbody>
+          </table>
+        </details>
+        <section class="own" id="drop">
+          <div>
+            <h2 data-zh="让 Kev-0.8B 重新跑五轮">Run five fresh rounds with Kev-0.8B</h2>
+            <p data-zh="登录 Colab，填入虚构通知，点 ▶ 在云端 CPU 运行。将生成的 kev-decisions.json 拖到这里或选择文件。导入只在本机完成。">Sign in to Colab, enter a fictional notice and press ▶ to run on a cloud CPU. Drop the resulting kev-decisions.json here or choose it below. The file stays in this browser.</p>
+          </div>
+          <div class="actions">
+            <a class="button button--small" href="https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/club.ipynb" target="_blank" rel="noopener" data-zh="打开 Colab ↗">Open Colab ↗</a>
+            <button type="button" class="button button--small button--ghost" id="load" data-zh="导入结果">Import result</button>
+            <input type="file" id="file" accept=".json,application/json" hidden>
+          </div>
+          <p id="feedback" role="status"></p>
+        </section>
+      </div>
+    </main>
+    <script src="../../assets/replay-viewer.js?v=kev1"></script>
+  </body>
+</html>

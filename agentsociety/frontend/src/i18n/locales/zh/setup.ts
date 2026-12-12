@@ -41,7 +41,8 @@ export default {
     model: {
         title: '模型与端口配置',
         notice: 'API 密钥只会保存到本地 .env；状态接口只返回脱敏结果，不会把明文密钥传回前端。',
-        replay: '免密钥观看小镇回放 ↗',
+        kev: '免密钥试写一条读书会通知 ↗',
+        replay: '观看小镇回放 ↗',
         residentRuntime: '默认居民运行时',
         jiuwenRuntime: 'JiuwenSwarm（默认）',
         apiRuntime: 'OpenAI 兼容 API',

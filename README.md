@@ -19,6 +19,7 @@
 </p>
 
 <p align="center">
+  <a href="https://xiaoluolyg.github.io/GOD/replays/kev/?lang=en"><b>Try Kev</b></a> ·
   <a href="https://xiaoluolyg.github.io/GOD/replays/god-town/"><b>▶ Try browser replay</b></a>
   &nbsp;·&nbsp; no install, no API key &nbsp;·&nbsp;
   <a href="#-quick-start"><b>Run locally</b></a>
@@ -107,6 +108,8 @@
 <a id="-live-demo"></a>
 
 ## 🌐 Browser Replay
+
+[**Try the Kev reading club**](https://xiaoluolyg.github.io/GOD/replays/kev/?lang=en). Write a notice to see Lin’s estimated decision in your browser. No sign-in. Save the 10 KB offline page or explore eight recorded Kev-0.8B runs with actual deliveries and trips. For a new five-round simulation, [open Colab](https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/club.ipynb), sign in and press ▶. Model weights stay on the cloud CPU runtime. You can also [self-host on Linux](deploy/kev/README.md).
 
 Already have a checkout? Run `python3 scripts/preview.py` (`py scripts/preview.py` on Windows) from the repository root. Browse the recorded town and campus runs offline with Python 3.9+ alone. Press Ctrl+C to stop.
 

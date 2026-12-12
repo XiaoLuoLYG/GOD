@@ -476,6 +476,7 @@
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(state.baseCanvas, 0, 0);
+    if (state.renderClub) return;  // The club draws grouped, screen-sized labels above the map.
     drawLocations();
     drawAgents(state.frame.agents || []);
   }
@@ -637,6 +638,11 @@
     if (!point) {
       return Promise.resolve();
     }
+    if (state.renderClub) {
+      state.frame = state.renderClub(state.stepIndex);
+      if (state.baseCanvas) drawFrame();
+      return Promise.resolve();
+    }
     setText("[data-replay-status]", text("loadingStep") + " " + point.step);
     return fetch(dataUrl(point.frame_url || ("steps/" + String(point.step).padStart(6, "0") + ".json")))
       .then(function (response) {
@@ -698,11 +704,13 @@
   }
 
   function playLoop() {
+    if (state.renderClub && state.stepIndex === state.timeline.length - 1) loadStepByIndex(0);
     state.playing = true;
     updateControls();
     state.timer = window.setInterval(function () {
       var next = state.stepIndex + 1;
       if (next >= state.timeline.length) {
+        if (state.renderClub) return pause();
         next = 0;
       }
       loadStepByIndex(next);
@@ -718,8 +726,58 @@
     updateControls();
   }
 
+  function loadMap() {
+    return loadAgentSprites()
+      .then(function () { return fetchJson("map/" + state.mapInfo.tiled_map_url); })
+      .then(function (tiledMap) {
+        state.tiledMap = tiledMap;
+        return Promise.all((tiledMap.tilesets || []).map(function (tileset) {
+          return loadImage(mapUrl(tileset.image));
+        }));
+      })
+      .then(function (images) {
+        state.tilesetImages = images;
+        renderBaseMap();
+      });
+  }
+
+  async function initClub() {
+    state.timeline = [1, 2, 3, 4, 5].map(function (step) { return { step: step }; });
+    const club = await import("./kev-club.js");
+    state.renderClub = await club.mount(locale, function (index) {
+      pause();
+      loadStepByIndex(index);
+      renderLanguageToggle();
+    });
+    bindControls();
+    await loadStepByIndex(4);
+    // Don't download any tiles until someone opens the map.
+    const map = $("[data-town-map]");
+    map.addEventListener("toggle", async function () {
+      if (!map.open || state.mapInfo) return;
+      try {
+        state.mapInfo = await fetchJson("map/map.json");
+        buildLocationNames();
+        setText("[data-map-error]", text("loading"));
+        await loadMap();
+        setText("[data-map-error]", "");
+        drawFrame();
+      } catch (error) {
+        state.mapInfo = null;
+        setText("[data-map-error]", text("loadFailed"));
+      }
+    });
+  }
+
   function init() {
     applyStaticText();
+    if (replaySlug() === "kev") {
+      initClub().catch(function (error) {
+        setText("[data-replay-status]", text("loadFailed"));
+        console.error(error);
+      });
+      return;
+    }
     Promise.all([
       fetchJson("manifest.json"),
       fetchJson("timeline.json"),
@@ -739,19 +797,9 @@
         setText("[data-replay-summary]", replayCopy("summary") || displayText(state.manifest.summary, text("loadingReplay")));
         setText("[data-map-title]", localizedName(state.mapInfo, "display_name") || displayText(state.mapInfo.display_name, text("map")) || text("map"));
         renderDownloads();
-        return loadAgentSprites().then(function () {
-          return fetchJson("map/" + state.mapInfo.tiled_map_url);
-        });
+        return loadMap();
       })
-      .then(function (tiledMap) {
-        state.tiledMap = tiledMap;
-        return Promise.all((tiledMap.tilesets || []).map(function (tileset) {
-          return loadImage(mapUrl(tileset.image));
-        }));
-      })
-      .then(function (images) {
-        state.tilesetImages = images;
-        renderBaseMap();
+      .then(function () {
         bindControls();
         return loadStepByIndex(0);
       })

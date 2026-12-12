@@ -1223,13 +1223,18 @@ export default function SetupPage() {
                 showIcon
                 message={copy('model.notice')}
                 description={(
-                    <a
-                        href={`https://xiaoluolyg.github.io/GOD/replays/god-town/?lang=${i18n.language?.startsWith('zh') ? 'zh' : 'en'}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                    >
-                        {copy('model.replay')}
-                    </a>
+                    <Space wrap size={[18, 4]}>
+                        {(['kev', 'god-town'] as const).map(slug => (
+                            <a
+                                key={slug}
+                                href={`https://xiaoluolyg.github.io/GOD/replays/${slug}/?lang=${i18n.language?.startsWith('zh') ? 'zh' : 'en'}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                            >
+                                {copy(slug === 'kev' ? 'model.kev' : 'model.replay')}
+                            </a>
+                        ))}
+                    </Space>
                 )}
                 style={{ marginBottom: 18 }}
             />

@@ -19,6 +19,7 @@
 </p>
 
 <p align="center">
+  <a href="https://xiaoluolyg.github.io/GOD/replays/kev/?lang=zh"><b>试试 Kev 读书会</b></a> ·
   <a href="https://xiaoluolyg.github.io/GOD/replays/god-town/?lang=zh"><b>▶ 浏览器回放</b></a>
   &nbsp;·&nbsp; 无需安装、无需 API key &nbsp;·&nbsp;
   <a href="#-快速开始"><b>本地运行</b></a>
@@ -104,6 +105,8 @@
 <p align="center"><sub>实时控制台：PKU 地图、step 控制、定向提问、居民列表全在一个界面里。</sub></p>
 
 ## 🌐 浏览器回放
+
+[**试试 Kev 读书会**](https://xiaoluolyg.github.io/GOD/replays/kev/?lang=zh)。写一句“图书馆见”或“活动取消”，浏览器就在本机估计小林会怎么选。免登录，单文件约 10 KB。下方的八组 Kev-0.8B 实测回放会显示谁收到了私信、谁出发了。想用自己的通知重新跑五轮，登录 [Colab](https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/club.ipynb) 后按 ▶，模型下载到云端 CPU 环境。也可以[自行部署](deploy/kev/README.md)。
 
 已经下载仓库？在根目录执行 `python3 scripts/preview.py`（Windows 用 `py scripts/preview.py`），就能离线回放小镇和校园实验。只需要 Python 3.9 以上，无需装包或配置模型。按 Ctrl+C 退出。
 

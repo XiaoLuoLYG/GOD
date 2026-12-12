@@ -6,6 +6,10 @@
 
 ---
 
+## 不配模型密钥，先试四位居民
+
+[**试试 Kev 读书会**](https://xiaoluolyg.github.io/GOD/replays/kev/?lang=zh)。写一句“图书馆见”或“活动取消”，浏览器就在本机估计小林会怎么选。免登录，单文件约 10 KB。下方的八组 Kev-0.8B 实测回放会显示谁收到了私信、谁出发了。想用自己的通知重新跑五轮，登录 [Colab](https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/club.ipynb) 后按 ▶，模型下载到云端 CPU 环境。也可以[自行部署](deploy/kev/README.md)。 已有源码可运行 `python3 scripts/preview.py --kev` 预览。
+
 ## 先看回放
 
 [观看小镇](https://xiaoluolyg.github.io/GOD/replays/god-town/?lang=zh)或[校园实验](https://xiaoluolyg.github.io/GOD/replays/pku-public-situation/?lang=zh)，无需账号或 API 密钥。已经下载仓库的话，在根目录运行 `python3 scripts/preview.py`（Windows 用 `py scripts/preview.py`）。离线回放只用 Python 3.9 以上，按 Ctrl+C 退出。
@@ -141,7 +145,7 @@ http://127.0.0.1:5174/pixel-replay/god_town/1
 | `decision_api` | 兼容 System One 的 `GOD_DECISION_API_URL`、`GOD_DECISION_API_KEY`、`GOD_DECISION_MODEL` | 技能选择 |
 | `openai_decisions` | 官方接口用 `OPENAI_API_KEY`，兼容接口用 `GOD_OPENAI_DECISIONS_URL` 和 `GOD_OPENAI_DECISIONS_API_KEY` | 技能选择 |
 
-读书会换场地的示例使用开源 Kev-0.8B。服务可以部署在任意一台有 Docker 的 Linux CPU 主机上。四个居民共享权重，各自保存收件箱和决策历史。可在实验或居民配置中加入 `"planner":"openai_compat"`，让 Kev 在缺少合适行动时调用现有的大模型。参见[部署与五轮实验](deploy/kev/README.md)。
+在像素小镇中，Kev 可以独立运行居民行动和全选择题问卷。配置 `"planner":"openai_compat"` 后，居民收到干预时可以请求已配置的大模型帮助规划。参见[部署与五轮实验](deploy/kev/README.md)。
 
 只做决策的后端从已挂载且没有必填参数的技能里选。可以通过 `ask_backend` 或本机的 `GOD_AGENT_ASK_BACKEND` 单独指定问答后端。GOD 执行技能，并在运行记录中保存 `decision_backend` 和是否触发后备选择。
 
