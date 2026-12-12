@@ -34,12 +34,14 @@ class MapValidation:
     ok: bool
     errors: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
+    issues: tuple[dict[str, str], ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
             "errors": list(self.errors),
             "warnings": list(self.warnings),
+            **({"issues": list(self.issues)} if self.issues else {}),
         }
 
 
@@ -312,47 +314,70 @@ def location_asset_path(package: MapPackage, location_id: str) -> Path:
 def validate_manifest_path(manifest_path: Path) -> MapValidation:
     errors: list[str] = []
     warnings: list[str] = []
+    issues: list[dict[str, str]] = []
+
+    def report(group: str, message: str, **context: str) -> None:
+        # Preserve the CLI's human-readable errors in the same order as the UI targets.
+        errors.append(message)
+        issues.append({"group": group, **context})
+
     manifest_path = manifest_path.resolve()
     package_root = manifest_path.parent
 
     try:
         manifest = _load_structured(manifest_path)
     except Exception as exc:
-        return MapValidation(False, (f"manifest could not be read: {exc}",), ())
+        report("manifest", f"manifest could not be read: {exc}", field="map.yaml")
+        return MapValidation(False, tuple(errors), issues=tuple(issues))
     is_generated_package = _is_generated_manifest_path(manifest_path)
 
     for key in ("map_id", "display_name", "tile_size", "tiled_map_path", "locations"):
         if key not in manifest or manifest.get(key) in (None, ""):
-            errors.append(f"missing required field: {key}")
+            report("manifest", f"missing required field: {key}", field=key)
     map_id = str(manifest.get("map_id") or package_root.name)
 
     try:
         map_path = safe_resolve(package_root, str(manifest.get("tiled_map_path") or "visuals/map.json"), package_root)
     except ValueError as exc:
-        errors.append(str(exc))
+        report("assets", str(exc), field="tiled_map_path")
         map_path = package_root / "__invalid__.json"
 
     tiled_map: dict[str, Any] = {}
     if not map_path.exists():
-        errors.append(f"tiled_map_path missing: {map_path}")
+        report("assets", f"tiled_map_path missing: {map_path}", field="tiled_map_path")
     else:
         try:
             tiled_map = _load_structured(map_path)
         except Exception as exc:
-            errors.append(f"tiled map could not be read: {exc}")
+            report("assets", f"tiled map could not be read: {exc}", field="tiled_map_path")
 
-    width = int(tiled_map.get("width") or 0)
-    height = int(tiled_map.get("height") or 0)
-    if tiled_map:
-        if str(tiled_map.get("orientation") or "orthogonal") != "orthogonal":
-            errors.append("v1 map packages support only orthogonal Tiled maps")
-        tilewidth = int(tiled_map.get("tilewidth") or 0)
-        tileheight = int(tiled_map.get("tileheight") or 0)
-        tile_size = int(manifest.get("tile_size") or 0)
-        if tile_size <= 0:
-            errors.append("tile_size must be a positive integer")
-        if tilewidth and tileheight and tile_size and (tilewidth != tile_size or tileheight != tile_size):
-            warnings.append(f"manifest tile_size {tile_size} differs from tiled map {tilewidth}x{tileheight}")
+    if not tiled_map:
+        if not errors:
+            report("manifest", "Tiled map is empty", field="tiled_map_path")
+        return MapValidation(False, tuple(errors), tuple(warnings), tuple(issues))
+
+    def dimension(value: Any, key: str) -> int:
+        try:
+            number = int(str(value))
+        except ValueError:
+            number = 0
+        if number <= 0:
+            report("manifest", f"{key} must be a positive integer", field=key)
+            return 0
+        return number
+
+    width = dimension(tiled_map.get("width"), "width")
+    height = dimension(tiled_map.get("height"), "height")
+    if not width or not height:
+        return MapValidation(False, tuple(errors), tuple(warnings), tuple(issues))
+
+    if str(tiled_map.get("orientation") or "orthogonal") != "orthogonal":
+        report("manifest", "v1 map packages support only orthogonal Tiled maps", field="orientation")
+    tilewidth = dimension(tiled_map["tilewidth"], "tilewidth") if "tilewidth" in tiled_map else 0
+    tileheight = dimension(tiled_map["tileheight"], "tileheight") if "tileheight" in tiled_map else 0
+    tile_size = dimension(manifest.get("tile_size"), "tile_size")
+    if tilewidth and tileheight and tile_size and (tilewidth != tile_size or tileheight != tile_size):
+        warnings.append(f"manifest tile_size {tile_size} differs from tiled map {tilewidth}x{tileheight}")
 
     collisions = next(
         (
@@ -366,10 +391,17 @@ def validate_manifest_path(manifest_path: Path) -> MapValidation:
     )
     walkable: set[tuple[int, int]] = set()
     if not collisions or not isinstance(collisions.get("data"), list):
-        errors.append("tiled map must include a tile layer named Collisions")
+        report("collisions", "tiled map must include a tile layer named Collisions", field="Collisions")
+    elif len(collisions["data"]) != width * height:
+        report("collisions", "Collisions layer must have one value per map tile", field="Collisions")
     else:
         for index, gid in enumerate(collisions["data"]):
-            if int(gid or 0) == 0:
+            try:
+                empty = int(gid or 0) == 0
+            except (TypeError, ValueError, OverflowError):
+                report("collisions", f"invalid Collisions cell at index {index}", field=f"Collisions[{index}]")
+                break
+            if empty:
                 walkable.add((index % width, index // width))
 
     for index, tileset in enumerate(tiled_map.get("tilesets", []) or []):
@@ -378,41 +410,41 @@ def validate_manifest_path(manifest_path: Path) -> MapValidation:
         try:
             image_path = safe_resolve(map_path.parent, str(tileset["image"]), package_root)
         except ValueError as exc:
-            errors.append(f"tileset[{index}] {exc}")
+            report("assets", f"tileset[{index}] {exc}", field=f"tileset[{index}]")
             continue
         if not image_path.exists() or not image_path.is_file():
-            errors.append(f"tileset[{index}] image missing: {image_path}")
+            report("assets", f"tileset[{index}] image missing: {image_path}", field=f"tileset[{index}]")
 
     locations = manifest.get("locations") or []
     if not isinstance(locations, list) or not locations:
-        errors.append("locations must be a non-empty list")
+        report("manifest", "locations must be a non-empty list", field="locations")
         locations = []
     location_ids: set[str] = set()
     location_anchors: dict[str, tuple[int, int]] = {}
     for item in locations:
         if not isinstance(item, dict):
-            errors.append(f"invalid location entry: {item!r}")
+            report("manifest", f"invalid location entry: {item!r}", field="locations")
             continue
         location_id = str(item.get("id") or "").strip()
         if not location_id:
-            errors.append(f"location missing id: {item!r}")
+            report("manifest", f"location missing id: {item!r}", field="locations")
             continue
         if location_id in location_ids:
-            errors.append(f"duplicate location id: {location_id}")
+            report("manifest", f"duplicate location id: {location_id}", location_id=location_id, field="id")
         location_ids.add(location_id)
         anchor = item.get("anchor_tile") or {}
         try:
             x = int(anchor["x"])
             y = int(anchor["y"])
         except Exception:
-            errors.append(f"location {location_id} missing integer anchor_tile")
+            report("anchors", f"location {location_id} missing integer anchor_tile", location_id=location_id)
             continue
         if x < 0 or y < 0 or x >= width or y >= height:
-            errors.append(f"location {location_id} anchor out of bounds: ({x}, {y})")
+            report("anchors", f"location {location_id} anchor out of bounds: ({x}, {y})", location_id=location_id)
         elif collisions and (x, y) not in walkable:
             message = f"location {location_id} anchor is not walkable: ({x}, {y})"
             if is_generated_package:
-                errors.append(f"generated map {message}")
+                report("collisions", f"generated map {message}", location_id=location_id, code="blocked")
             else:
                 warnings.append(message)
         else:
@@ -422,19 +454,28 @@ def validate_manifest_path(manifest_path: Path) -> MapValidation:
             try:
                 visual_path = safe_resolve(package_root, visual_asset, package_root)
             except ValueError as exc:
-                errors.append(f"location {location_id} {exc}")
+                report("assets", f"location {location_id} {exc}", location_id=location_id, field="visual_asset")
                 continue
             if not visual_path.exists() or not visual_path.is_file():
-                errors.append(f"location {location_id} visual_asset missing: {visual_path}")
+                report(
+                    "assets", f"location {location_id} visual_asset missing: {visual_path}",
+                    location_id=location_id, field="visual_asset",
+                )
 
     if walkable and width > 0 and height > 0:
         for start_id, goal_id in REQUIRED_ROUTE_PAIRS.get(map_id, ()):
             start = location_anchors.get(start_id)
             goal = location_anchors.get(goal_id)
             if start is None or goal is None:
-                errors.append(f"required route {start_id}->{goal_id} references unknown location")
+                report(
+                    "routes", f"required route {start_id}->{goal_id} references unknown location",
+                    location_id=start_id, target_id=goal_id,
+                )
             elif not _has_walkable_route(start, goal, walkable, width, height):
-                errors.append(f"required route {start_id}->{goal_id} is not reachable")
+                report(
+                    "routes", f"required route {start_id}->{goal_id} is not reachable",
+                    location_id=start_id, target_id=goal_id,
+                )
         if is_generated_package:
             route_ids = _generated_route_location_ids(manifest, location_ids)
             if len(route_ids) > 1:
@@ -443,29 +484,38 @@ def validate_manifest_path(manifest_path: Path) -> MapValidation:
                 for goal_id in route_ids[1:]:
                     goal = location_anchors.get(goal_id)
                     if start is None or goal is None:
-                        errors.append(f"generated route {start_id}->{goal_id} references unknown location")
+                        report(
+                            "routes", f"generated route {start_id}->{goal_id} references unknown location",
+                            location_id=start_id, target_id=goal_id,
+                        )
                     elif not _has_walkable_route(start, goal, walkable, width, height):
-                        errors.append(f"generated route {start_id}->{goal_id} is not reachable")
+                        report(
+                            "routes", f"generated route {start_id}->{goal_id} is not reachable",
+                            location_id=start_id, target_id=goal_id,
+                        )
 
     interactions = manifest.get("interactions") or []
     if not isinstance(interactions, list):
-        errors.append("interactions must be a list")
+        report("interactions", "interactions must be a list", field="interactions")
         interactions = []
     interaction_ids: set[str] = set()
     for item in interactions:
         if not isinstance(item, dict):
-            errors.append(f"invalid interaction entry: {item!r}")
+            report("interactions", f"invalid interaction entry: {item!r}", field="interactions")
             continue
         interaction_id = str(item.get("id") or "").strip()
         if not interaction_id:
-            errors.append(f"interaction missing id: {item!r}")
+            report("interactions", f"interaction missing id: {item!r}", field="id")
             continue
         if interaction_id in interaction_ids:
-            errors.append(f"duplicate interaction id: {interaction_id}")
+            report("interactions", f"duplicate interaction id: {interaction_id}", interaction_id=interaction_id)
         interaction_ids.add(interaction_id)
         for location_id in item.get("allowed_location_ids", []) or []:
             if str(location_id) not in location_ids:
-                errors.append(f"interaction {interaction_id} references unknown location: {location_id}")
+                report(
+                    "interactions", f"interaction {interaction_id} references unknown location: {location_id}",
+                    location_id=str(location_id), interaction_id=interaction_id,
+                )
 
     for item in locations:
         if not isinstance(item, dict):
@@ -473,21 +523,24 @@ def validate_manifest_path(manifest_path: Path) -> MapValidation:
         location_id = str(item.get("id") or "").strip()
         for interaction_id in item.get("interaction_ids", []) or []:
             if str(interaction_id) not in interaction_ids:
-                errors.append(f"location {location_id} references unknown interaction: {interaction_id}")
+                report(
+                    "interactions", f"location {location_id} references unknown interaction: {interaction_id}",
+                    location_id=location_id, interaction_id=str(interaction_id),
+                )
 
     char_root = str(manifest.get("character_root") or "").strip()
     if char_root:
         try:
             root = safe_resolve(package_root, char_root, package_root)
         except ValueError as exc:
-            errors.append(str(exc))
+            report("assets", str(exc), field="character_root")
         else:
             if not root.exists() or not root.is_dir():
                 warnings.append(f"character_root missing: {root}")
             elif not any(root.glob("*.png")):
                 warnings.append(f"character_root has no role walking image PNGs: {root}")
 
-    return MapValidation(not errors, tuple(errors), tuple(warnings))
+    return MapValidation(not errors, tuple(errors), tuple(warnings), tuple(issues))
 
 
 def load_map_package_by_manifest(manifest_path: Path) -> MapPackage:

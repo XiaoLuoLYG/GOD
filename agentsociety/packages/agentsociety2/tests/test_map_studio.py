@@ -454,6 +454,30 @@ def test_map_studio_patch_returns_updated_collision_data(monkeypatch, tmp_path):
     assert patched_again.collision_data[9 * map_generation.MAP_WIDTH + 12] == 0
 
 
+def test_blocked_entrance_has_a_repair_target_and_preserves_other_edits(monkeypatch, tmp_path):
+    _configure_tmp_god(monkeypatch, tmp_path)
+    _write_default_map_root(tmp_path)
+    created = anyio.run(map_studio.create_draft, MapDraftCreateRequest(prompt="Moon base with paths"))
+    location = created.locations[0]
+    tile = location.anchor_tile
+
+    def edit(*edits):
+        return anyio.run(
+            map_studio.patch_draft, created.draft_id, MapDraftPatchRequest(collision_edits=list(edits))
+        )
+
+    blocked = edit(CollisionEdit(**tile, blocked=True), CollisionEdit(x=12, y=9, blocked=True))
+    assert not blocked.validation.ok
+    assert any("anchor is not walkable" in text for text in blocked.validation.errors)
+    assert len(blocked.validation.issues) == len(blocked.validation.errors)
+    assert {"group": "collisions", "location_id": location.id, "code": "blocked"} in blocked.validation.issues
+    assert any(issue["group"] == "routes" for issue in blocked.validation.issues)
+
+    fixed = edit(CollisionEdit(**tile, blocked=False))
+    assert fixed.validation.ok and not fixed.validation.issues
+    assert fixed.collision_data[9 * map_generation.MAP_WIDTH + 12] == 1
+
+
 def test_map_studio_regenerate_preserves_calibration(monkeypatch, tmp_path):
     _configure_tmp_god(monkeypatch, tmp_path)
     _write_default_map_root(tmp_path)

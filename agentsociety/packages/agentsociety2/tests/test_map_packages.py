@@ -88,6 +88,23 @@ def _write_package(root: Path) -> Path:
     return package
 
 
+def test_invalid_dimensions_and_collision_cells_have_diagnostics(tmp_path: Path) -> None:
+    package = _write_package(tmp_path)
+    grid = package / "visuals" / "map.json"
+    tiled = json.loads(grid.read_text(encoding="utf-8"))
+    for width in (0, "bad"):
+        grid.write_text(json.dumps({**tiled, "width": width}), encoding="utf-8")
+        result = map_packages.validate_manifest_path(package / "map.yaml")
+        assert not result.ok
+        assert any(issue["group"] == "manifest" for issue in result.issues)
+    for cells in ([0], [0, 0, "bad", 0]):
+        tiled["layers"][1]["data"] = cells
+        grid.write_text(json.dumps(tiled), encoding="utf-8")
+        result = map_packages.validate_manifest_path(package / "map.yaml")
+        assert not result.ok
+        assert any(issue["group"] == "collisions" for issue in result.issues)
+
+
 def test_map_package_validation_and_replay_metadata(tmp_path: Path) -> None:
     agentsociety_root = tmp_path / "maps & experiments"
     workspace = agentsociety_root / "quick_experiments"
