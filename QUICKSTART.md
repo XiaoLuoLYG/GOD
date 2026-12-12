@@ -6,6 +6,10 @@ The shortest path from a clean machine to the setup wizard and then a live GOD c
 
 ---
 
+## Try four residents without a model key
+
+[**Try the Kev reading club**](https://xiaoluolyg.github.io/GOD/replays/kev/?lang=en). Write a notice to see Lin’s estimated decision in your browser. No sign-in. Save the 10 KB offline page or explore eight recorded Kev-0.8B runs with actual deliveries and trips. For a new five-round simulation, [open Colab](https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/club.ipynb), sign in and press ▶. Model weights stay on the cloud CPU runtime. You can also [self-host on Linux](deploy/kev/README.md). From a checkout, preview with `python3 scripts/preview.py --kev`.
+
 ## Watch a recording first
 
 Open [GOD Town](https://xiaoluolyg.github.io/GOD/replays/god-town/) or [the campus experiment](https://xiaoluolyg.github.io/GOD/replays/pku-public-situation/) without an account or API key. With a checkout, run `python3 scripts/preview.py` (`py scripts/preview.py` on Windows) in the repository root. Offline playback needs only Python 3.9+. Press Ctrl+C to stop.
@@ -126,7 +130,7 @@ Set `agent_backend` in an experiment's `init/init_config.json` to override the w
 
 ```json
 {
-  "agent_backend": {"type": "jev", "ask_backend": "openai_compat"}
+  "agent_backend": {"type": "kev"}
 }
 ```
 
@@ -136,9 +140,12 @@ Set `agent_backend` in an experiment's `init/init_config.json` to override the w
 | `codex` | Local Codex sign-in | A separate resident conversation for world messages, interventions, and targeted Ask |
 | `openai_compat` | `GOD_LLM_API_BASE`, `GOD_LLM_API_KEY`, `GOD_LLM_MODEL` | Skill selection and Ask |
 | `command` | `GOD_AGENT_COMMANDS`, a JSON object mapping profile names to argument arrays | Skill selection and Ask |
+| `kev` | `GOD_KEV_URL` and optional `GOD_KEV_KEY` | Each resident decides whether to wait, contact someone, move or request planning from its own observations and receipts |
 | `jev` | `TYPESAFE_API_KEY` | Skill selection |
 | `decision_api` | `GOD_DECISION_API_URL`, `GOD_DECISION_API_KEY`, `GOD_DECISION_MODEL` for a System One-compatible endpoint | Skill selection |
 | `openai_decisions` | `OPENAI_API_KEY` for the OpenAI Decisions endpoint, or `GOD_OPENAI_DECISIONS_URL` and `GOD_OPENAI_DECISIONS_API_KEY` for a compatible endpoint | Skill selection |
+
+In a Pixel Town experiment, Kev can run resident turns and choice-only questionnaires without a general model key. An optional `"planner":"openai_compat"` makes the configured large model available for pending interventions. See [how to host Kev and run the five turns](deploy/kev/README.md).
 
 The choice-only backends receive mounted skills that have no required arguments. Pair them with an Ask backend using `ask_backend` or the local default `GOD_AGENT_ASK_BACKEND`. GOD runs the selected skill and records `decision_backend` and any fallback in the run data.
 

@@ -40,12 +40,13 @@ import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import cached_property
 from typing import Any, Dict, Literal, Optional, Type, TypeVar, overload
 
 from agentsociety2.agent.tool.utils import jr_parse_from_llm
 from agentsociety2.env.router_base import RouterBase, TokenUsageStats
 from agentsociety2.logger import get_logger
-from agentsociety2.config import get_llm_router_and_model
+from agentsociety2.config import get_llm_router, get_model_name
 from litellm import AllMessageValues
 from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
 from litellm.types.utils import ModelResponse
@@ -145,7 +146,7 @@ class AgentBase(ABC):
             self._name = str(getattr(profile, "name"))
         else:
             self._name = f"Agent_{id}"
-        self._router, self._model_name = get_llm_router_and_model("nano")
+        self._model_name = get_model_name("nano")
         self._env: RouterBase | None = None
         self._logger = get_logger()
         self._llm_interaction_history: list[LLMInteractionHistory] = []
@@ -229,6 +230,10 @@ class AgentBase(ABC):
     def logger(self) -> logging.Logger:
         """智能体专属 logger 实例。"""
         return self._logger
+
+    @cached_property
+    def _router(self):
+        return get_llm_router("nano")
 
     def _record_llm_interaction(
         self,

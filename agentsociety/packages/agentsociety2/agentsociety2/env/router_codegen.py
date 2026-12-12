@@ -1192,9 +1192,10 @@ class CodeGenRouter(RouterBase):
         readonly_statistics_tools_info = self._filter_tools_info(
             all_tools_info, readonly=True, kind="statistics"
         )
-        self._tools_pyi_dict[(True, "statistics")] = self._format_tools_pyi(
-            readonly_statistics_tools_info, max_body_code_lines
-        )
+        if readonly_statistics_tools_info:
+            self._tools_pyi_dict[(True, "statistics")] = self._format_tools_pyi(
+                readonly_statistics_tools_info, max_body_code_lines
+            )
 
         self._modules = {module.name: module for module in self.env_modules}
 

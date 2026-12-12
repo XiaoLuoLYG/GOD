@@ -16,7 +16,7 @@ class BackendHTTPError(RuntimeError):
 
 async def post_json(url: str, api_key: str, payload: dict[str, Any], timeout_s: float) -> dict[str, Any]:
     timeout = aiohttp.ClientTimeout(total=timeout_s, ceil_threshold=float("inf"))
-    headers = {"Authorization": f"Bearer {api_key}"}
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     try:
         async with asyncio.timeout(timeout_s if timeout_s > 0 else None), aiohttp.ClientSession(timeout=timeout) as session:
             for attempt in range(2):

@@ -48,7 +48,8 @@ def _disable_posthog_import():
 _disable_posthog_import()
 
 from agentsociety2.agent import AgentBase
-from agentsociety2.agent.brains import inject_experiment_backend
+from agentsociety2.agent.brains import inject_experiment_backend, resolve_brain_spec
+from agentsociety2.agent.brains.config import resolve_ask_brain_spec
 from agentsociety2.env import CodeGenRouter, EnvBase
 from agentsociety2.registry import (
     get_registered_env_modules,
@@ -72,46 +73,25 @@ from agentsociety2.logger import get_logger, set_logger_level, add_file_handler
 logger = get_logger()
 
 
-def _validate_env_early() -> None:
-    """早期环境变量验证（在 main 入口处调用）"""
-    errors = []
-
-    # 检查主要 LLM API key
-    llm_api_key = os.getenv("AGENTSOCIETY_LLM_API_KEY", "")
-    if not llm_api_key or not llm_api_key.strip():
-        errors.append("AGENTSOCIETY_LLM_API_KEY")
-
-    # 检查 coder LLM（必须有，因为 CodeGenRouter 需要）
-    coder_api_key = os.getenv("AGENTSOCIETY_CODER_LLM_API_KEY") or llm_api_key
-    if not coder_api_key or not coder_api_key.strip():
-        errors.append("AGENTSOCIETY_CODER_LLM_API_KEY (or AGENTSOCIETY_LLM_API_KEY)")
-
-    # 检查 nano LLM（用于 fallback）
-    nano_api_key = os.getenv("AGENTSOCIETY_NANO_LLM_API_KEY") or llm_api_key
-    if not nano_api_key or not nano_api_key.strip():
-        errors.append("AGENTSOCIETY_NANO_LLM_API_KEY (or AGENTSOCIETY_LLM_API_KEY)")
-
-    # 确认 mem0 遥测已禁用
-    mem0_telemetry = os.getenv("MEM0_TELEMETRY", "False").lower()
-    if mem0_telemetry not in ("false", "0", "no", ""):
-        errors.append(f"MEM0_TELEMETRY must be 'False', currently: {mem0_telemetry}")
-
-    # 确认 ChromaDB 遥测已禁用
-    chroma_telemetry = os.getenv("ANONYMIZED_TELEMETRY", "False").lower()
-    if chroma_telemetry not in ("false", "0", "no", ""):
-        errors.append(
-            f"ANONYMIZED_TELEMETRY must be 'False', currently: {chroma_telemetry}"
+def _uses_direct_kev_actions(config: InitConfig, steps: StepsConfig) -> bool:
+    if {module.module_type for module in config.env_modules} != {"PixelTownSocialEnv"}:
+        return False
+    for step in steps.steps:
+        if isinstance(step, QuestionnaireStep) and all(q.response_type == "choice" for q in step.questions):
+            continue
+        if not isinstance(step, RunStep):
+            return False
+    survey = any(isinstance(step, QuestionnaireStep) for step in steps.steps)
+    for agent in config.agents:
+        brain = resolve_brain_spec(
+            brain=agent.kwargs.get("brain"),
+            agent_backend=agent.kwargs.get("agent_backend", config.agent_backend),
         )
-
-    if errors:
-        print("❌ Environment configuration error:", file=sys.stderr)
-        for error in errors:
-            print(f"  Missing: {error}", file=sys.stderr)
-        print(
-            "\nPlease configure these in your .env file before running experiments.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        if agent.agent_type != "JiuwenClawAgent" or brain.name != "kev" or brain.overrides.get("planner"):
+            return False
+        if survey and (resolve_ask_brain_spec(brain) or brain).name != "kev":
+            return False
+    return bool(config.agents)
 
 
 class ExperimentRunner:
@@ -137,30 +117,16 @@ class ExperimentRunner:
         self.society: Optional[AgentSociety] = None
         self._should_terminate = False
 
-    def _validate_environment(self) -> None:
+    def _validate_environment(self, config: InitConfig, steps: StepsConfig) -> None:
         """验证所有必需的环境变量，缺漏则报错退出"""
         errors = []
 
-        # 检查主要 LLM 配置
-        llm_api_key = os.getenv("AGENTSOCIETY_LLM_API_KEY", "")
-        if not llm_api_key or not llm_api_key.strip():
-            errors.append(
-                "Missing required environment variable: AGENTSOCIETY_LLM_API_KEY"
-            )
-
-        # 检查 coder LLM 配置（CodeGenRouter 需要）
-        coder_api_key = os.getenv("AGENTSOCIETY_CODER_LLM_API_KEY") or llm_api_key
-        if not coder_api_key or not coder_api_key.strip():
-            errors.append(
-                "Missing required environment variable: AGENTSOCIETY_CODER_LLM_API_KEY or AGENTSOCIETY_LLM_API_KEY"
-            )
-
-        # 检查 nano LLM 配置（用于 fallback）
-        nano_api_key = os.getenv("AGENTSOCIETY_NANO_LLM_API_KEY") or llm_api_key
-        if not nano_api_key or not nano_api_key.strip():
-            errors.append(
-                "Missing required environment variable: AGENTSOCIETY_NANO_LLM_API_KEY or AGENTSOCIETY_LLM_API_KEY"
-            )
+        if not _uses_direct_kev_actions(config, steps):
+            api_key = os.getenv("AGENTSOCIETY_LLM_API_KEY", "")
+            for prefix in ("", "CODER_", "NANO_"):
+                variable = f"AGENTSOCIETY_{prefix}LLM_API_KEY"
+                if not (os.getenv(variable) or api_key).strip():
+                    errors.append(f"Missing required environment variable: {variable}")
 
         # 检查 mem0 遥测是否禁用
         mem0_telemetry = os.getenv("MEM0_TELEMETRY", "False").lower()
@@ -360,12 +326,6 @@ class ExperimentRunner:
             experiment_id: 实验ID（可选）
         """
         try:
-            # 验证环境变量（必须在任何操作之前）
-            self._validate_environment()
-
-            # 更新状态为运行中
-            self._update_pid_file("running", experiment_id=experiment_id)
-
             # 加载配置
             logger.info(f"Loading config from {config_path}")
             config = self._load_config(config_path)
@@ -389,6 +349,8 @@ class ExperimentRunner:
             # 加载步骤配置
             logger.info(f"Loading steps from {steps_path}")
             steps_config = self._load_steps(steps_path)
+            self._validate_environment(config, steps_config)
+            self._update_pid_file("running", experiment_id=experiment_id)
 
             start_t = datetime.fromisoformat(steps_config.start_t)
             steps = steps_config.steps
@@ -637,7 +599,6 @@ def main():
     )
 
     args = parser.parse_args()
-    _validate_env_early()
 
     # 设置日志级别
     set_logger_level(args.log_level)

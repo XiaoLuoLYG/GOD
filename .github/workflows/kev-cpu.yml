@@ -1,0 +1,77 @@
+name: Kev CPU integration
+on:
+  workflow_dispatch:
+    inputs:
+      notice:
+        description: "Fictional notice to forward (public, 300 characters max)"
+        default: "三点读书会已确定改在图书馆举行。"
+        type: string
+      goal:
+        description: "Reader goal (public, optional, 300 characters max)"
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/kev/*.py'
+      - 'deploy/kev/club.ipynb'
+      - 'agentsociety/packages/agentsociety2/agentsociety2/agent/brains/kev.py'
+      - 'agentsociety/packages/agentsociety2/agentsociety2/society/questionnaire.py'
+      - 'agentsociety/custom/agents/jiuwenclaw_agent.py'
+      - 'agentsociety/custom/envs/pixel_town_social_env.py'
+      - 'agentsociety/custom/skills/social.reply/**'
+      - 'docs/site/replays/kev/try.html'
+      - 'agentsociety/quick_experiments/hypothesis_kev_reading_club/experiment_1/**'
+      - '.github/workflows/kev-cpu.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  reading-club:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.15"
+          enable-cache: false
+      - name: Run Kev-0.8B and GOD on this CPU
+        env:
+          CLUB_NOTICE: ${{ inputs.notice }}
+          CLUB_GOAL: ${{ inputs.goal }}
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then args+=(--suite); fi
+          python3 deploy/kev/try.py "${args[@]}" --output "$RUNNER_TEMP/kev-decisions.json"
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then .god/kev/god/bin/python deploy/kev/notices.py; fi
+          cp .god/kev/kev-model.json "$RUNNER_TEMP/kev-model.json"
+      - name: Exercise the notebook cell against this checkout
+        if: github.event_name == 'push'
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          notebook = Path('deploy/kev/club.ipynb')
+          source = ''.join(json.loads(notebook.read_text(encoding='utf-8'))['cells'][1]['source'])
+          target = Path(os.environ["RUNNER_TEMP"]) / "notebook"
+          target.mkdir()
+          (target / "GOD").symlink_to(Path.cwd(), target_is_directory=True)
+          os.chdir(target)
+          exec(compile(source, str(notebook), 'exec'), {})
+          report = json.loads(Path("kev-decisions.json").read_text(encoding='utf-8'))["custom"]
+          assert report["requests"]["errors"] == 0 and report["survey_requests"] == 4
+          assert report["delivered_messages"][-1]["to"] == 3 and not report["started_trips"]
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: kev-reading-club
+          path: |
+            ${{ runner.temp }}/kev-model.json
+            ${{ runner.temp }}/kev-decisions.json

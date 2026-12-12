@@ -1,0 +1,132 @@
+{
+  "agent_backend": {
+    "type": "kev"
+  },
+  "codegen_router": {
+    "final_summary_enabled": false
+  },
+  "env_modules": [
+    {
+      "module_type": "PixelTownSocialEnv",
+      "kwargs": {
+        "agent_id_name_pairs": [
+          [
+            1,
+            "阿宁"
+          ],
+          [
+            2,
+            "小周"
+          ],
+          [
+            3,
+            "小林"
+          ],
+          [
+            4,
+            "小陈"
+          ]
+        ],
+        "initial_locations": {
+          "1": "cafe",
+          "2": "cafe",
+          "3": "cafe",
+          "4": "park"
+        },
+        "map_id": "the_ville",
+        "map_manifest_path": "custom/maps/the_ville/map.yaml",
+        "movement_min_steps_per_trip": 2,
+        "preserve_direct_messages": true
+      }
+    }
+  ],
+  "agents": [
+    {
+      "agent_id": 1,
+      "agent_type": "JiuwenClawAgent",
+      "kwargs": {
+        "id": 1,
+        "name": "阿宁",
+        "brain": {"type": "kev", "act_threshold": 0.45},
+        "profile": {
+          "name": "阿宁",
+          "role": "读书会组织者",
+          "goal": "现在要当面向场地管理员小周确认三点读书会的正式地点；收到他的答复后，把原话通知报名者小林。办完后等待。",
+          "commitments": [
+            {
+              "to": 2,
+              "when": "尚未询问场地管理员，先确认活动地点",
+              "message": "小周，请确认三点读书会在哪里举行？"
+            },
+            {
+              "to": 3,
+              "after_message_from": 2,
+              "when": "收到场地管理员的答复后，把原话转告报名者小林"
+            }
+          ]
+        },
+        "common_skill_ids": [
+          "social.reply"
+        ]
+      }
+    },
+    {
+      "agent_id": 2,
+      "agent_type": "JiuwenClawAgent",
+      "kwargs": {
+        "id": 2,
+        "name": "小周",
+        "brain": {"type": "kev", "act_threshold": 0.45},
+        "profile": {
+          "name": "小周",
+          "role": "场地管理员",
+          "goal": "我是场地管理员。有人向我询问读书会时，把手中的最新通知原样告诉组织者；平时继续值班。",
+          "commitments": [
+            {
+              "to": 1,
+              "after_message_from": 1,
+              "when": "组织者向我询问场地，回复最新通知",
+              "message": "三点读书会已确定改在图书馆举行。"
+            }
+          ]
+        },
+        "common_skill_ids": [
+          "social.reply"
+        ]
+      }
+    },
+    {
+      "agent_id": 3,
+      "agent_type": "JiuwenClawAgent",
+      "kwargs": {
+        "id": 3,
+        "name": "小林",
+        "profile": {
+          "name": "小林",
+          "role": "读书会报名者",
+          "travel_notice_from": 1,
+          "goal": "我已在原集合点等候。收到组织者确认的新地点就前往；还没有确切通知就留在原地。"
+        },
+        "common_skill_ids": [
+          "map.navigate"
+        ]
+      }
+    },
+    {
+      "agent_id": 4,
+      "agent_type": "JiuwenClawAgent",
+      "kwargs": {
+        "id": 4,
+        "name": "小陈",
+        "profile": {
+          "name": "小陈",
+          "role": "公园值班员",
+          "goal": "今天在公园值班，继续手头的工作。"
+        },
+        "common_skill_ids": [
+          "map.navigate"
+        ]
+      }
+    }
+  ]
+}

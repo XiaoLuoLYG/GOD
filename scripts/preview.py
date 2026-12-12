@@ -75,6 +75,7 @@ def build(destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kev", action="store_true", help="open the Kev reading club instead of the original replay")
     parser.add_argument("--build", type=Path, metavar="DIR", help="write a new static site directory and exit")
     parser.add_argument("--port", type=int, default=0, help="local port (default: choose a free port)")
     parser.add_argument("--no-browser", action="store_true", help="print the local address without opening it")
@@ -88,7 +89,8 @@ def main():
             build(site)
             handler = partial(SimpleHTTPRequestHandler, directory=str(site))
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
-                url = f"http://127.0.0.1:{server.server_port}/replays/god-town/"
+                replay = "kev" if args.kev else "god-town"
+                url = f"http://127.0.0.1:{server.server_port}/replays/{replay}/"
                 print(f"GOD replay  {url}\nPress Ctrl+C to stop.", flush=True)
                 if not args.no_browser:
                     webbrowser.open(url)

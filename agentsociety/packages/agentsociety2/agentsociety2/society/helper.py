@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Callable, Dict, List, Sequence
 
 import json_repair
@@ -41,7 +42,7 @@ from litellm import AllMessageValues
 from pydantic import BaseModel
 
 from agentsociety2.agent import AgentBase
-from agentsociety2.config import extract_json, get_llm_router_and_model
+from agentsociety2.config import extract_json, get_llm_router, get_model_name
 from agentsociety2.env import RouterBase
 from agentsociety2.logger import get_logger
 
@@ -94,7 +95,7 @@ class AgentSocietyHelper:
         max_replans: int = 2,
         max_llm_call_retry: int = 10,
     ):
-        self._router, self._model_name = get_llm_router_and_model("coder")
+        self._model_name = get_model_name("coder")
         self._env_router = env_router
         self._agents = agents
         self._max_steps = max(1, max_steps)
@@ -103,6 +104,10 @@ class AgentSocietyHelper:
         self._tools: Dict[str, _ToolDef] = {}
         self._current_readonly: bool = True
         self._register_tools()
+
+    @cached_property
+    def _router(self):
+        return get_llm_router("coder")
 
     def _log_llm_raw_response(self, stage: str, response: str) -> None:
         logger = get_logger()

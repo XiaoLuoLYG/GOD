@@ -114,8 +114,10 @@ class PixelTownSocialEnv(EnvBase):
         map_id: str | None = None,
         movement_tiles_per_second: float = 8.0,
         movement_min_steps_per_trip: int = 3,
+        preserve_direct_messages: bool = False,
     ) -> None:
         super().__init__()
+        self.preserve_direct_messages = preserve_direct_messages is True
         self._movement_tiles_per_second = float(movement_tiles_per_second)
         self._movement_min_steps_per_trip = max(1, int(movement_min_steps_per_trip))
         self._map_manifest_path = self._resolve_manifest_path(map_manifest_path, map_id)
@@ -762,7 +764,7 @@ supports direct/group messages between agents.
 
             for direct in action.get("direct_messages", []) or []:
                 receiver_id = int(direct["to"])
-                content = self._force_visible_text(direct["content"], "我会用中文继续处理。")
+                content = str(direct["content"])
                 self._mailboxes[receiver_id].append(
                     self._build_message("direct", agent_id, content)
                 )
@@ -1055,6 +1057,11 @@ supports direct/group messages between agents.
         self._statuses[agent_id] = "活跃"
         self._actions[agent_id] = f"已到达{self._location_display_name(location_id)}"
 
+    def _message_text(self, message_type: str, content: str) -> str:
+        if message_type == "system_event" or (message_type == "direct" and self.preserve_direct_messages):
+            return content
+        return self._force_visible_text(content, "我会用中文继续处理。")
+
     def _build_message(
         self,
         message_type: str,
@@ -1066,10 +1073,7 @@ supports direct/group messages between agents.
             "type": message_type,
             "sender_id": sender_id,
             "sender_name": self._display_name(sender_id),
-            "content": (
-                content if message_type == "system_event"
-                else self._force_visible_text(content, "我会用中文继续处理。")
-            ),
+            "content": self._message_text(message_type, content),
             "timestamp": self.t.isoformat() if hasattr(self, "t") else "",
         }
         if group_id is not None:
@@ -1086,8 +1090,8 @@ supports direct/group messages between agents.
         receiver_id: int,
         content: str,
     ) -> dict[str, Any]:
-        content = self._force_visible_text(content, "我会用中文继续处理。")
         message = self._build_message("direct", sender_id, content)
+        content = message["content"]
         self._mailboxes[receiver_id].append(message)
         self._total_messages_sent += 1
         self._record_communication(
@@ -1216,10 +1220,7 @@ supports direct/group messages between agents.
             "type": message_type,
             "sender_id": sender_id,
             "sender_name": self._display_name(sender_id),
-            "content": (
-                content if message_type == "system_event"
-                else self._force_visible_text(content, "我会用中文继续处理。")
-            ),
+            "content": self._message_text(message_type, content),
         }
         if receiver_id is not None:
             communication["receiver_id"] = receiver_id

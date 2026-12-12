@@ -114,6 +114,9 @@ def _instantiate_brain(resolved: ResolvedBrain, *, host: Any, workspace: Path | 
             return brain_cls(host=host, config=config)
         return brain_cls(config=config)
     except Exception as exc:
+        # Substituting the generic skill fallback could execute an action without a Kev decision.
+        if resolved.name == "kev":
+            raise
         logger.warning("agent backend %s failed to load: %s", resolved.name, type(exc).__name__)
         return UnavailableBrain(resolved.name, f"agent backend {resolved.name} failed to load")
 
@@ -148,11 +151,12 @@ def _builtin_brains() -> dict[str, type[AgentBrain]]:
         from agentsociety2.agent.brains.command import CommandBrain
         from agentsociety2.agent.brains.decision_api import DecisionAPIBrain, JevBrain, OpenAIDecisionsBrain
         from agentsociety2.agent.brains.jiuwenclaw import JiuwenClawBrain
+        from agentsociety2.agent.brains.kev import KevBrain
         from agentsociety2.agent.brains.openai_compat import OpenAICompatBrain
 
         backends = (
             JiuwenClawBrain, CodexBrain, OpenAICompatBrain, CommandBrain,
-            DecisionAPIBrain, JevBrain, OpenAIDecisionsBrain,
+            DecisionAPIBrain, JevBrain, OpenAIDecisionsBrain, KevBrain,
         )
         _BRAINS = {backend.name: backend for backend in backends}
     return _BRAINS

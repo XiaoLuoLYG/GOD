@@ -1,0 +1,16 @@
+start_t: "2026-12-10T14:45:00+08:00"
+steps:
+  - type: run
+    num_steps: 5
+    tick: 60
+  - type: questionnaire
+    questionnaire_id: club
+    questions:
+      - id: notice
+        prompt: "根据你自己实际收到的私信，下一步还需要别人向你确认情况吗？"
+        response_type: choice
+        choices: ["不用再确认", "希望有人确认"]
+      - id: next
+        prompt: "根据自己的职责和最新消息，接下来你打算做什么？"
+        response_type: choice
+        choices: ["继续当前安排", "找人核实", "调整计划"]

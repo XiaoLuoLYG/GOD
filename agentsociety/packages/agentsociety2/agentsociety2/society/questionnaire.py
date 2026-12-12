@@ -232,14 +232,30 @@ class QuestionnaireRunner:
             agent.id: [] for agent in selected_agents
         }
 
+        regular = selected_agents
+        if all(q.response_type == "choice" for q in questionnaire.questions):
+            batch = [a for a in selected_agents if getattr(a, "supports_choice_survey", False)]
+            regular = [a for a in selected_agents if a not in batch]
+            items = [
+                ("\n".join(filter(None, [questionnaire.title, questionnaire.description, q.prompt])), q.choices)
+                for q in questionnaire.questions
+            ]
+            responses = await asyncio.gather(*(a.answer_choice_survey(items, t=t) for a in batch))
+            for agent, answers in zip(batch, responses, strict=True):
+                for question, answer in zip(questionnaire.questions, answers, strict=True):
+                    raw = json.dumps({"answer": answer}, ensure_ascii=False)
+                    answers_by_agent[agent.id].append(_parse_question_answer(question, raw))
+
         for question in questionnaire.questions:
+            if not regular:
+                break
             prompt = _build_question_prompt(questionnaire, question)
             raw_answers = await self._ask_agents(
-                agents=selected_agents,
+                agents=regular,
                 prompt=prompt,
                 t=t,
             )
-            for agent, raw_answer in zip(selected_agents, raw_answers):
+            for agent, raw_answer in zip(regular, raw_answers):
                 answers_by_agent[agent.id].append(_parse_question_answer(question, raw_answer))
 
         return QuestionnaireResponse(

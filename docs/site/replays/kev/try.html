@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>GOD · Book club</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #142239; background: #f6fafd; }
+    main { max-width: 1024px; margin: clamp(12px,8vh,70px) auto; padding: 0 18px; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; }
+    a, label { font-weight: 700; }
+    a { color: #096a65; }
+    body.embedded { background: transparent; }
+    .embedded header { display: none; }
+    .embedded main { max-width: none; margin: 0; padding: 0; }
+    section { display: grid; grid-template-columns: minmax(0,1fr) 344px; gap: 22px; align-items: center;
+      background: white; border: 1px solid #d8e3ec; border-radius: 12px; padding: 18px 20px; }
+    .examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    label { margin-right: auto; }
+    button, textarea { color: inherit; font: inherit; border-radius: 6px; border: 1px solid #cfdeec; }
+    button { padding: 5px 10px; font-size: .88rem; background: white; cursor: pointer; }
+    button:hover, button:focus-visible { color: #096a65; border-color: #0f7771; }
+    textarea { display: block; resize: none; max-height: 180px; width: 100%; padding: 10px 12px; background: #f9fbfd; margin: 8px 0 5px; }
+    textarea:focus { outline: 2px solid #0f7771; outline-offset: 1px; }
+    small { color: #4b6079; font-size: .84rem; display: block; }
+    output { display: block; padding: 14px 18px; border-radius: 8px; background: #edf9f6; }
+    strong { display: block; color: #096a65; font-size: 1.13rem; margin-bottom: 4px; }
+    output[data-review=true] { background: #fff7e7; }
+    output[data-review=true] strong { color: #805009; }
+    @media(max-width:880px) {
+      section { grid-template-columns: minmax(0,1fr); gap: 12px; padding: 14px; }
+      output { padding: 10px 12px; }
+    }
+    @media(max-width:560px) {
+      label { width: 100%; }
+      button { min-height: 36px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header><b>GOD · <span id="title"></span></b><button id="language" type="button"></button></header>
+    <section>
+      <div>
+        <div class="examples"><label for="notice"></label></div>
+        <textarea id="notice" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="hint"></textarea>
+        <small id="hint"></small>
+      </div>
+      <output for="notice" aria-live="polite" aria-atomic="true"><strong></strong><small></small></output>
+    </section>
+  </main>
+  <!-- Fixed logistic fit from 142 Kev-0.8B decisions. See deploy/kev/notices.py. -->
+  <script id="model" type="application/json">
+{
+  "features": {
+    "called_off": "取消|作废|撤[回销消]|暂停|中止|关门|不[开办]|终止|停办|关闭|停开|散会|解散|\\b(cancel\\w*|off|closed|scrapped|dropped|abandoned|postpon\\w*)\\b",
+    "negate": "[别没不勿未]|留在|原地|回家|\\b(no|not|never|nothing|stay|unconfirmed|without|avoid|skip|[a-z]+n't|dont|wont|cant|isnt)\\b",
+    "postpone": "改[期天日]|推[迟后]|延[期后迟]|下[次周]|另天|\\b(delay\\w*|reschedul\\w*|postpon\\w*)\\b",
+    "option": "可能|暂|备选|听说|或许|也许|待定|讨论|商量|打算|考虑|计划中|假[设如]|如果|据说|大概|好像|有人说|不一定|\\b(perhaps|possibl\\w*|maybe|might|could|if|rumou?r|option|tentative\\w*|uncertain|unsure|pending|probably)\\b",
+    "wait": "等(?:我|等|候|通知|[一最确下再场])|先等|待[核确订]|再[说定确]|[核确]实后|\\b(wait|hold|until|before|yet|pending)\\b",
+    "question": "[？?吗]|要不要|怎么|几点|请问|哪[里个]|能否|是否|能不能|可否|到底|\\b(should we|where|whether)\\b",
+    "confirmed": "确[认定实]|已[定经]|落实|敲定|定[了为在]|[肯最]定|最终|订好|定好|照常|如[期常]|准时|时间不变|按时|\\b(confirmed|definitely|settled|official\\w*|final\\w*|all set|happening|chose|as planned|on as|scheduled)\\b",
+    "come": "来|去|到|前往|动身|出发|赶|走[啦吧了]|\\b(come|go|going|head|proceed|leave|leaving|join|make your way|arrive)\\b",
+    "meet": "碰头|(?:^|[馆场园时点到口边前午晚后， ])见|见面|集合|集中|报到|等你|开会|举行|举办|参加|上课|\\b(meet|see|gather|take place|will hold)\\b",
+    "moved": "改[到为在去成]|换[到去成在]|搬[到去]|移[至到]|\\b(moved?|moving|new venue|switched|relocated)\\b",
+    "event": "读书会|活动|会议|场地|地点|会场|讲座|分享会|\\b(event|club|meeting|session|venue|location|booking)\\b",
+    "now": "现在|马上|今天|这就|下午|今晚|直接|各位|大家|立[即刻]|[0-9一二三四五六七八九十]点|\\b(now|today|tonight|afternoon|everyone|three|[0-9]|immediately)\\b"
+  },
+  "weights": [-0.9131,-2.921,-3.9952,-0.2649,-2.4842,-1.1007,-0.1243,2.1636,0.6646,1.4631,1.9735,0.8751,1.1401]
+}
+  </script>
+  <script>
+"use strict"
+const model = JSON.parse(document.getElementById("model").textContent)
+const cues = Object.values(model.features).map(pattern => new RegExp(pattern))
+const review = /先前|并非|另行|从前|原[来本先]|当时|之前|曾经|后来|刚[刚才]|恢复|重新|[但又却]|不过|改口|更正|不是|并[未不]|别[再迟]|不[用要]再?等|无[须需]再?等|不[再会]|不取消|明天|后天|昨天|上周|前天|路过|遇见|看见|看到|误传|辟谣|先说|[说提]过|反而|\b(but|despite|instead|after|originally|previously|actually|again|any more|anymore|ignore|disregard|forget|any longer|no longer|back on|still on|changed|used to|reversed|they said|tomorrow|yesterday|last week)\b/
+const locations = { "图书馆":"library", "市场":"market", "公园":"park", library:"library", market:"market", park:"park" }
+
+// An estimate for a direct notice. No world state or message delivery is inferred.
+function predict(raw) {
+  const text = raw.trim().toLowerCase().replaceAll("’", "'")
+  const places = new Set((text.match(/图书馆|市场|公园|\b(?:park|library|market)\b/g) || []).map(key => locations[key]))
+  if (!text) return "empty"
+  if (places.size !== 1) return "venue"
+  if (text.length > 120 || review.test(text)) return "review"
+  const matches = cues.map(re => re.test(text))
+  const caution = matches.slice(0, 6).some(Boolean)
+  const directive = matches.slice(6, 10).some(Boolean)
+  // A bag of cues cannot tell which instruction came last, or what was negated.
+  const [, negation, , , defer] = matches
+  if (directive && caution && (/[.!?。！？]\s*\S/.test(text) || (negation && defer))) return "review"
+  const score = matches.reduce((v, hit, i) => v + (hit ? model.weights[i+1] : 0), model.weights[0])
+  // Abstain on weak evidence or a disagreement between the fit and the wording.
+  if (score >= 0.5 && directive && !caution) return [...places][0]
+  if (score <= -0.5 && caution) return "wait"
+  return "review"
+}
+
+const $ = selector => document.querySelector(selector)
+const input = $("#notice")
+const query = new URLSearchParams(location.search)
+let zh = (query.get("lang") || navigator.language).startsWith("zh")
+const say = (cn, en) => zh ? cn : en
+if (window.parent !== window) document.body.classList.add("embedded")
+
+function fitText() {
+  input.style.height = "auto"
+  input.style.height = (input.scrollHeight + 2) + "px"
+}
+window.addEventListener("resize", fitText)
+
+function show() {
+  fitText()
+  const key = predict(input.value)
+  const actions = {
+    empty: say("给小林写一条短通知", "Write Lin a short notice"),
+    venue: say("请只写一个支持的地点", "Use one supported venue"),
+    review: say("小林还得问问组织者", "Lin would ask the organizer"),
+    wait: say("小林倾向于先等一等", "Lin would probably wait"),
+    library: say("小林倾向去图书馆", "Lin would head to the library"),
+    market: say("小林倾向去柳树市场", "Lin would head to the market"),
+    park: say("小林倾向去公园", "Lin would head to the park"),
+  }
+  const unclear = ["empty", "venue", "review"].includes(key)
+  $("output").dataset.review = String(unclear)
+  $("output strong").textContent = actions[key]
+  $("output small").textContent = unclear
+    ? say("小模型没把握。试试一条明确的通知，最多 120 字。", "Unsure. Try a clear, single notice of up to 120 characters.")
+    : say("本机估计 · 学自 Kev 的读书会决策。", "Local estimate learned from Kev book club decisions.")
+}
+
+function render() {
+  document.documentElement.lang = zh ? "zh-CN" : "en"
+  $("#title").textContent = say("读书会 · 离线版", "Book club · Offline")
+  document.title = "GOD · " + $("#title").textContent
+  $("#language").textContent = say("English", "中文")
+  $("label").textContent = say("写给小林的通知", "Your notice to Lin")
+  $("#hint").textContent = say("只写一个地点，可选图书馆、市场或公园。内容留在本机。", "Use one venue — library, market or park. Your text stays here.")
+  const examples = zh ? [
+    ["确认", "三点读书会确定在图书馆举行。"],
+    ["取消", "今天市场的读书会取消了，请别来。"],
+    ["待定", "公园还没定，等我通知。"]
+  ] : [
+    ["Confirm", "The book club is confirmed at the library."],
+    ["Cancel", "The meeting at the market is cancelled."],
+    ["Maybe", "The park is tentative, please wait."]
+  ]
+  $(".examples").replaceChildren($("label"))
+  for (const [title, text] of examples) {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.textContent = title
+    button.onclick = () => { input.value = text; show() }
+    $(".examples").append(button)
+  }
+  input.placeholder = examples[0][1]
+  show()
+}
+$("#language").onclick = () => { zh = !zh; render() }
+input.oninput = show
+render()
+input.value = input.placeholder
+show()
+  </script>
+</body>
+</html>

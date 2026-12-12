@@ -41,7 +41,8 @@ export default {
     model: {
         title: 'Model and Port Configuration',
         notice: 'The API key is saved only to local .env. The status API returns redacted values and never sends the raw key back to the frontend.',
-        replay: 'Watch a recorded town run without an API key ↗',
+        kev: 'Try a book club notice without an API key ↗',
+        replay: 'Watch a recorded town run ↗',
         residentRuntime: 'Default resident runtime',
         jiuwenRuntime: 'JiuwenSwarm (default)',
         apiRuntime: 'OpenAI-compatible API',

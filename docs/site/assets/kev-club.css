@@ -1,0 +1,118 @@
+.club button, .club input { font: inherit; cursor: pointer; accent-color: var(--teal); }
+.club .button { font-size: .91rem; font-weight: 750; }
+.club .replay-hero, .club .replay-shell, .club-tail { width: min(1160px, calc(100% - 40px)); margin: 0 auto; }
+.club .replay-hero { padding: 40px 0 20px; }
+.club h1 { font-size: clamp(1.9rem, 4.2vw, 3rem); line-height: 1.2; letter-spacing: -.03em; }
+.club .replay-hero .hero-line { margin: 10px 0 20px; font-size: 1rem; font-weight: 500; }
+#local { display: block; border: 0; width: 100%; height: 166px; }
+.local-links, .run-title { display: flex; gap: 6px 18px; flex-wrap: wrap; align-items: baseline; }
+.local-links { font-size: .87rem; margin: 10px 0 28px; }
+.local-links a { color: var(--teal); font-weight: 650; }
+.run-title { color: #4d617c; margin-bottom: 13px; font-size: .93rem; }
+.run-title h2 { color: var(--ink); }
+.club .cases, .club .actions, .club .profile { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cases button {
+  border: 1px solid var(--line); border-radius: 6px; padding: 9px 14px;
+  background: #fff; color: var(--ink); font-size: .93rem; font-weight: 630;
+}
+.cases button:hover { border-color: var(--teal); }
+.cases button[aria-pressed=true] { color: white; background: var(--teal); border-color: var(--teal); }
+.club .map-toolbar, .club .timeline-controls { padding: 14px 20px; }
+.club .map-toolbar { min-height: 58px; }
+#events { list-style: none; margin: 0; padding: 0; }
+#events li { border-bottom: 1px solid #edf1f5; }
+#events li:last-child { border: 0; }
+#events button {
+  width: 100%; min-height: 80px; background: white; border: 0; padding: 13px 20px; color: inherit;
+  text-align: left; display: grid; grid-template-columns: 52px 48px 1fr; align-items: center; gap: 10px;
+}
+#events button:hover, #events button:focus-visible { background: var(--panel-blue); outline-offset: -3px; }
+#events button[aria-current=step] { background: #edf9f6; box-shadow: inset 4px 0 var(--teal); }
+#events strong, #events span span { display: block; line-height: 1.55; overflow-wrap: anywhere; }
+#events span span { color: #455873; font-size: .955rem; }
+#events time, #value, .score strong { font-variant-numeric: tabular-nums; color: var(--teal); font-weight: 720; }
+#events time { font-size: .9rem; }
+#events .future span span { visibility: hidden; }
+#events .future strong, #events .future time { color: var(--muted); }
+.club .sprite { width: 44px; height: 44px; image-rendering: pixelated; background-size: 300% 400%; }
+.club .s1 { background-image: url(../public-data/agent-packs/jiuwen-town-residents/characters/Abigail_Chen.png); }
+.club .s2 { background-image: url(../public-data/agent-packs/jiuwen-town-residents/characters/Adam_Smith.png); }
+.club .s3 { background-image: url(../public-data/agent-packs/jiuwen-town-residents/characters/Arthur_Burton.png); }
+.club .s4 { background-image: url(../public-data/agent-packs/jiuwen-town-residents/characters/Ayesha_Khan.png); }
+.club summary { padding: 15px 20px; cursor: pointer; font-weight: 700; }
+.club details summary::marker, .club-tail a:not(.button) { color: var(--teal); }
+.club [data-town-map] { border-top: 1px solid var(--line); }
+.club .map-wrap { min-height: 0; max-height: none; aspect-ratio: 140 / 67; overflow: hidden; }
+.club .map-wrap canvas { width: 100%; min-width: 0; }
+#markers { position: absolute; inset: 0 0 auto; aspect-ratio: 140 / 100; pointer-events: none; }
+.pin {
+  position: absolute; width: 12px; height: 12px; transform: translate(-50%, -50%);
+  background: var(--coral); border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 2px var(--ink);
+}
+.pin strong {
+  position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); line-height: 1.3;
+  background: var(--ink); color: white; border-radius: 5px; padding: 5px 8px;
+  font-size: .83rem; white-space: nowrap; text-align: center;
+}
+.pin .below { top: 18px; bottom: auto; }
+.club .pin small { display: block; margin: 0; color: #eaf7ff; font-size: .75rem; }
+.club .replay-panel { grid-template-rows: auto auto; }
+.club .panel-section { padding: 21px; }
+.club .profile { flex-wrap: nowrap; }
+.profile .sprite { flex: none; }
+.club h2 { font-size: 1.25rem; margin: 0; line-height: 1.32; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.club p, .club small { line-height: 1.6; color: #4d617c; margin: 8px 0 0; }
+.club small { font-size: .84rem; }
+.score, #tune label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; font-size: .92rem; }
+.score { margin: 22px 0; }
+.score progress { grid-column: 1 / -1; appearance: none; height: 8px; width: 100%; border: 0; border-radius: 6px; background: #e6edf3; overflow: hidden; }
+.score progress::-webkit-progress-bar { background: #e6edf3; }
+.score progress::-webkit-progress-value { background: var(--teal); }
+.score progress::-moz-progress-bar { background: var(--teal); }
+#tune { border-top: 1px solid var(--line); padding-top: 17px; }
+#threshold { width: 100%; margin: 7px 0 0; height: 24px; }
+#estimate { color: var(--teal); font-weight: 720; margin: 0; }
+#cost { background: #f9fbfe; }
+#cost p { font-size: .91rem; margin: 4px 0 0; }
+.club-tail { padding: 4px 0 54px; }
+#source { font-size: .86rem; overflow-wrap: anywhere; }
+#survey, .own { background: #fff; border: 1px solid var(--line); margin-top: 17px; border-radius: var(--radius); }
+#survey p { margin: 0 20px; }
+.club table { border-collapse: collapse; width: calc(100% - 40px); margin: 10px 20px 18px; text-align: left; }
+.club th, .club td { padding: 10px 6px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.own { padding: 20px; display: grid; grid-template-columns: 1fr auto; gap: 18px; align-items: center; }
+.own p { font-size: .92rem; }
+#feedback { grid-column: 1 / -1; }
+#feedback:empty { display: none; }
+@media(max-width: 900px) {
+  .club .replay-shell, .own { grid-template-columns: minmax(0,1fr); }
+  .club .replay-hero { padding-top: 24px; }
+}
+@media(max-width: 680px) {
+  .club .nav, .club .map-toolbar, .club .timeline-controls { flex-direction: row; align-items: center; }
+  .club .nav-links [data-nav]:nth-child(n+2) { display: none; }
+  .club .nav-links { gap: 10px; }
+  .club .map-wrap { aspect-ratio: 140 / 88; }
+  .pin strong { padding: 3px 5px; font-size: .73rem; bottom: 12px; line-height: 1.2; }
+  .club .pin small { font-size: .70rem; line-height: 1.2; }
+  .pin .below { top: 12px; bottom: auto; }
+  .club .replay-hero, .club .replay-shell, .club-tail { width: calc(100% - 24px); }
+  .club .replay-hero .hero-line { font-size: .94rem; margin-bottom: 14px; }
+  #local { height: 270px; }
+  .local-links { font-size: .84rem; margin-bottom: 22px; }
+  .run-title { font-size: .86rem; }
+  .club h1 { font-size: 1.66rem; }
+  .cases button { font-size: .86rem; padding: 9px 10px; }
+  .club .map-toolbar, .club .timeline-controls, .club summary { padding: 12px; gap: 8px; }
+  .club .timeline-controls input[type=range] { min-width: 40px; }
+  .club .map-toolbar strong { font-size: .93rem; }
+  #events button { grid-template-columns: 43px 34px 1fr; gap: 6px; padding: 10px; min-height: 72px; }
+  #events time { font-size: .81rem; }
+  #events .sprite { width: 34px; height: 34px; }
+  #events strong, #events span span { font-size: .88rem; }
+  .club .panel-section, .own { padding: 16px; }
+  .club .nav { width: calc(100% - 24px); }
+  .club .nav-cta, .club .language-toggle { padding: 7px 9px; }
+  .club table { width: calc(100% - 20px); margin: 10px; font-size: .85rem; }
+}
+@media(max-width: 365px) { .club .nav-cta { display: none; } }

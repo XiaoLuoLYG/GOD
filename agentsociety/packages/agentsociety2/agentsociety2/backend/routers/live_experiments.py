@@ -308,11 +308,11 @@ class LiveExperimentSession:
             if not self.experiment_path.exists():
                 raise HTTPException(status_code=404, detail="Experiment not found")
 
-            self.runner._validate_environment()
             init_config_file = self.experiment_path / "init" / "init_config.json"
             steps_file = self.experiment_path / "init" / "steps.yaml"
             config = self.runner._load_config(init_config_file)
             steps_config = self.runner._load_steps(steps_file)
+            self.runner._validate_environment(config, steps_config)
 
             if self.default_tick is None:
                 for step in steps_config.steps:
