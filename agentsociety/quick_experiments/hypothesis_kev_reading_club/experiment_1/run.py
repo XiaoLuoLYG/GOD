@@ -20,7 +20,7 @@ NOTICES = {
 }
 
 
-def run(notice="", goal="", threshold=0.5, *, away=False):
+def run(notice="", goal="", threshold=0.5, *, away=False, manager_threshold=0.45):
     config = json.loads((SCENE / "init/init_config.json").read_text(encoding="utf-8"))
     roles = {a["agent_id"]: a["kwargs"] for a in config["agents"]}
     reply = roles[2]["profile"]["commitments"][0]
@@ -28,6 +28,7 @@ def run(notice="", goal="", threshold=0.5, *, away=False):
         reply["message"] = notice
     if goal:
         roles[3]["profile"]["goal"] = goal
+    roles[2]["brain"]["act_threshold"] = manager_threshold
     roles[3]["brain"] = {"type": "kev", "act_threshold": threshold}
     if away:
         config["env_modules"][0]["kwargs"]["initial_locations"]["3"] = "park"
@@ -41,7 +42,7 @@ def run(notice="", goal="", threshold=0.5, *, away=False):
             check=True, cwd=SCENE.parents[2],
         )
         return {"notice": reply["message"], "goal": roles[3]["profile"]["goal"],
-                "threshold": threshold, **report(root / "run")}
+                "threshold": threshold, "manager_threshold": manager_threshold, **report(root / "run")}
 
 
 def parse_args():
@@ -49,11 +50,14 @@ def parse_args():
     parser.add_argument("--notice", default=os.getenv("CLUB_NOTICE", ""))
     parser.add_argument("--goal", default=os.getenv("CLUB_GOAL", ""))
     parser.add_argument("--threshold", type=float, default=0.5)
+    parser.add_argument("--manager-threshold", type=float, default=0.45)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--suite", action="store_true")
     args = parser.parse_args()
-    if len(args.notice) > 300 or len(args.goal) > 300 or not 0 <= args.threshold <= 1:
-        parser.error("Use at most 300 characters per field and a threshold between 0 and 1.")
+    if max(len(args.notice), len(args.goal)) > 300:
+        parser.error("Use at most 300 characters per field.")
+    if not (0 <= args.threshold <= 1 and 0 <= args.manager_threshold <= 1):
+        parser.error("Both thresholds must be between 0 and 1.")
     return args
 
 
@@ -63,8 +67,9 @@ def main():
         results = {name: run(text) for name, text in NOTICES.items()}
         results["away"] = run(away=True)
         results["cautious"] = run(threshold=0.65)
+        results["hesitant"] = run(manager_threshold=0.5)
     else:
-        results = {"custom": run(args.notice, args.goal, args.threshold)}
+        results = {"custom": run(args.notice, args.goal, args.threshold, manager_threshold=args.manager_threshold)}
     data = json.dumps(results, ensure_ascii=False, separators=(",", ":"))
     if args.output:
         args.output.write_text(data + "\n", encoding="utf-8")
@@ -83,7 +88,9 @@ def main():
             delivered = result["delivered_messages"]
             expected = [(1, 2), (2, 1)] + ([(1, 3)] if name != "away" else [])
             recipients = [(m["from"], m["to"]) for m in delivered]
-            if name == "tentative":
+            if name == "hesitant":
+                assert recipients == [(1, 2)], name
+            elif name == "tentative":
                 # An unconfirmed venue may stall at the manager or the organizer.
                 assert recipients and recipients == expected[:len(recipients)], name
             else:

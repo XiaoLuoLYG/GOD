@@ -46,6 +46,7 @@
       "kwargs": {
         "id": 1,
         "name": "阿宁",
+        "brain": {"type": "kev", "act_threshold": 0.45},
         "profile": {
           "name": "阿宁",
           "role": "读书会组织者",
@@ -74,6 +75,7 @@
       "kwargs": {
         "id": 2,
         "name": "小周",
+        "brain": {"type": "kev", "act_threshold": 0.45},
         "profile": {
           "name": "小周",
           "role": "场地管理员",

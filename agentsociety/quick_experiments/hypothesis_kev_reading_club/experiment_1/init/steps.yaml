@@ -7,10 +7,10 @@ steps:
     questionnaire_id: club
     questions:
       - id: notice
-        prompt: "看你自己的收件箱，你收到读书会地点的正式确认了吗？"
+        prompt: "根据你自己实际收到的私信，下一步还需要别人向你确认情况吗？"
         response_type: choice
-        choices: ["收到正式确认", "没有收到正式确认"]
+        choices: ["不用再确认", "希望有人确认"]
       - id: next
         prompt: "根据自己的职责和最新消息，接下来你打算做什么？"
         response_type: choice
-        choices: ["继续当前安排", "去图书馆", "去柳树市场"]
+        choices: ["继续当前安排", "找人核实", "调整计划"]
