@@ -1,6 +1,22 @@
 export default {
     title: '智能体技能',
     description: '管理智能体可用的技能：内置技能只读，自定义技能可创建、上传、编辑和删除。',
+    table: {
+        search: '搜索技能或效果',
+        refresh: '刷新技能列表',
+        columns: '调整显示列',
+        reset: '重置列设置',
+        pin: '固定{{title}}列',
+        left: '固定到左侧',
+        none: '不固定',
+        right: '固定到右侧',
+        up: '上移{{title}}列',
+        down: '下移{{title}}列',
+        density: '行间距',
+        large: '宽松',
+        middle: '标准',
+        small: '紧凑',
+    },
     columns: {
         name: '名称',
         description: '描述',
