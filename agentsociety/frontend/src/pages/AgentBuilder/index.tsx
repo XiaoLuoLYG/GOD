@@ -40,6 +40,7 @@ import { localizeMapDisplayName, localizeMapLocationName } from '../../utils/run
 import { AgentEditorModal, type AgentEditorSaveMeta, type AgentStudioLocation } from './AgentEditorModal';
 import {
     jsonStringify,
+    pickSharedJiuwenKwargs,
     type AgentClassInfo,
     type AgentFormValues,
     type AgentRecord,
@@ -163,15 +164,6 @@ const DEFAULT_JIUWEN_KWARGS = {
     channel_id: 'agentsociety',
 };
 const STORAGE_KEY = 'agentsociety.agentBuilder.workspacePath';
-const SHARED_JIUWEN_KWARG_KEYS = [
-    'jiuwenclaw_ws_url',
-    'channel_id',
-    'mode',
-    'trusted_dirs',
-    'enable_memory',
-    'experiment_context',
-    'request_timeout',
-] as const;
 
 const EMPTY_AGENTS: AgentRecord[] = [];
 
@@ -227,7 +219,7 @@ const normalizeStudioProfile = (
     profile: UnknownRecord,
     mapId: string,
     initialLocation?: string,
-) => {
+): UnknownRecord => {
     const currentStudio = asRecord(profile.agent_studio);
     const appearance = asRecord(profile.appearance);
     const personality = asRecord(profile.personality);
@@ -333,17 +325,6 @@ const findDefaultAgentType = (classes: AgentClassInfo[]) => {
         return 'PersonAgent';
     }
     return classes[0]?.type || 'JiuwenClawAgent';
-};
-
-const pickSharedJiuwenKwargs = (kwargs: UnknownRecord | undefined) => {
-    const shared: UnknownRecord = {};
-    if (!kwargs) return shared;
-    SHARED_JIUWEN_KWARG_KEYS.forEach((key) => {
-        if (key in kwargs) {
-            shared[key] = kwargs[key];
-        }
-    });
-    return shared;
 };
 
 const normalizePersonalSkillIds = (value: unknown) => {
@@ -554,8 +535,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             const resolvedMapId = stringValue(
                 payload.map_id || payload.experiment_context?.map_id || payload.config.env_modules?.[0]?.kwargs?.map_id
             ) || 'the_ville';
-            const normalizedConfig = normalizeAgentsForStudio(payload.config, resolvedMapId);
-            setConfig(normalizedConfig);
+            setConfig(payload.config);
             setConfigPath(payload.path);
             setExperimentContext(payload.experiment_context || null);
             setMapId(resolvedMapId);
@@ -624,7 +604,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             }
             const payload = await response.json() as InitConfigResponse;
             const resolvedMapId = payload.map_id || mapId;
-            setConfig(normalizeAgentsForStudio(payload.config, resolvedMapId));
+            setConfig(payload.config);
             setConfigPath(payload.path);
             setExperimentContext(payload.experiment_context || experimentContext);
             setMapId(resolvedMapId);
@@ -655,7 +635,10 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     };
 
     const openEditAgent = (agent: AgentRecord) => {
-        const profile = asRecord(agent.kwargs?.profile);
+        // Normalize only the record being edited. An unrelated save must leave other residents intact.
+        const profile = normalizeStudioProfile(
+            asRecord(agent.kwargs?.profile), mapId, getEnvModule(config)?.kwargs?.initial_locations?.[String(agent.agent_id)],
+        );
         const name = agent.kwargs?.name;
         const extraKwargs = omitKeys(agent.kwargs || {}, ['id', 'name', 'profile']);
         const values = {
@@ -844,7 +827,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                 body: JSON.stringify({
                     pack_id: `${hypothesisId}-${experimentId}-agents`,
                     display_name: `${hypothesisId} ${experimentId} Agents`,
-                    agents,
+                    agents: normalizeAgentsForStudio(config, mapId).agents,
                     initial_locations: initialLocations,
                 }),
             });
@@ -867,7 +850,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     const upsertAgent = async (agent: AgentRecord, meta?: AgentEditorSaveMeta) => {
         if (!config) return;
         const normalizedAgent = normalizeJiuwenRuntimeAgent(agent);
-        const nextAgents = editingAgentId === null
+        const nextAgents = editingAgentId === null || meta?.duplicate
             ? [...agents, normalizedAgent]
             : agents.map((item) => item.agent_id === editingAgentId ? normalizedAgent : item);
         if (getDuplicateIds(nextAgents).size > 0 || nextAgents.some((item) => !item.kwargs || item.kwargs.id !== item.agent_id)) {
@@ -938,7 +921,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                 throw new Error(await response.text());
             }
             const payload = await response.json();
-            setConfig(normalizeAgentsForStudio(payload.config, mapId));
+            setConfig(payload.config);
             setConfigPath(payload.path);
             setImportModalOpen(false);
             setImportPreview(null);
@@ -1007,10 +990,10 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             render: (_, record) => (
                 <Space size="small">
                     <Tooltip title={t('agentBuilder.actions.edit')}>
-                        <Button size="small" icon={<EditOutlined />} onClick={() => openEditAgent(record)} />
+                        <Button size="small" aria-label={t('agentBuilder.actions.edit')} icon={<EditOutlined />} onClick={() => openEditAgent(record)} />
                     </Tooltip>
                     <Popconfirm title={t('agentBuilder.messages.deleteConfirm')} onConfirm={() => deleteAgent(record.agent_id)}>
-                        <Button size="small" danger icon={<DeleteOutlined />} />
+                        <Button size="small" aria-label={t('agentBuilder.actions.delete')} danger icon={<DeleteOutlined />} />
                     </Popconfirm>
                 </Space>
             ),

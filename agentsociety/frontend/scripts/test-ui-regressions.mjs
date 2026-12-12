@@ -3,6 +3,32 @@ import test from 'node:test';
 import { livePhase, pendingLaunch } from '../src/pages/Setup/launchProgress.ts';
 import { syncResidents } from '../src/pages/PixelReplay/residentSync.ts';
 import { repairGroups } from '../src/pages/MapStudio/validation.ts';
+import { copyResident, nameTaken } from '../src/pages/AgentBuilder/agentEditor.ts';
+
+test('duplicate keeps skills and appearance with a fresh identity, without copying runtime history or credentials', () => {
+    const original = { agent_id: 3, agent_type: 'JiuwenClawAgent', kwargs: {
+        id: 3, name: 'Ari', profile: { name: 'Ari', appearance: { character_sprite: 'Guide' } },
+        skill_ids: ['care.basic'], channel_id: 'town', session_id: 'old', api_key: 'private', messages: ['history'],
+    } };
+    const others = [original, { agent_id: 8, kwargs: { name: 'ARI COPY' } }];
+    const duplicate = copyResident(original, others, 'Ari copy');
+    assert.equal(duplicate.agent_id, 9);
+    assert.equal(duplicate.kwargs.id, 9);
+    assert.equal(duplicate.kwargs.name, 'Ari copy 2');
+    assert.equal(duplicate.kwargs.profile.name, duplicate.kwargs.name);
+    assert.equal(duplicate.kwargs.channel_id, 'town');
+    assert.notEqual(duplicate.kwargs.session_id, 'old');
+    assert.notEqual(duplicate.kwargs.session_id, copyResident(original, others, 'Ari copy').kwargs.session_id);
+    assert.equal(duplicate.kwargs.api_key, undefined);
+    assert.equal(duplicate.kwargs.messages, undefined);
+    duplicate.kwargs.skill_ids.push('social.reach');
+    duplicate.kwargs.profile.appearance.character_sprite = 'Guest';
+    assert.deepEqual(original.kwargs.skill_ids, ['care.basic']);
+    assert.equal(original.kwargs.profile.appearance.character_sprite, 'Guide');
+    assert.equal(original.kwargs.profile.name, 'Ari');
+    assert.equal(nameTaken(others, '  Ari  '), true);
+    assert.equal(nameTaken(others, 'Ari', 3), false);
+});
 
 test('show a blocked entrance once and keep unrelated routes and interactions actionable', () => {
     const blocked = { group: 'collisions', location_id: 'gate', code: 'blocked' };
