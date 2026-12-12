@@ -14,21 +14,21 @@ import webbrowser
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "docs/site"
 MAPS = ROOT / "agentsociety/custom/maps"
-# Pin the recorded artwork, in Tiled order, so a live map edit cannot change a replay silently.
+# Pin both the ordered artwork and the grid so live edits cannot silently change a recording.
 REPLAYS = {
     "god-town": ("the_ville/visuals/the_ville_jan7.json",
-                 "d0d7a8efb427821047c4b116a2ff5e4324829134949568507cc3b7b2e742ed92"),
+                 "51b087672d3966c3d1a25db712abeb42bbad4c7cc39701a29aa005acf6453af2"),
     "pku-public-situation": ("pku/visuals/map.json",
-                             "9a21a506a1121403b9e89dc8659bcee6587c1afb27e48be21506ba15fbeb054e"),
+                             "41e2bcc6537eb3d14ef9b351a07b8035198d7a8d17dec67f50adf750228843d5"),
 }
 
 
 def assemble_map(data, slug, source, expected):
     folder = data / "replays" / slug / "map"
     manifest = json.loads((folder / "map.json").read_text(encoding="utf-8"))
-    recorded = json.loads((folder / "tiled-map.json").read_text(encoding="utf-8"))["tilesets"]
-    tiles = json.loads(source.read_text(encoding="utf-8"))["tilesets"]
-    if len(tiles) != len(recorded) or len(tiles) != len(manifest["tilesets"]):
+    tiled = json.loads(source.read_text(encoding="utf-8"))
+    tiles = tiled["tilesets"]
+    if len(tiles) != len(manifest["tilesets"]):
         raise ValueError(f"{slug}: tileset count changed")
     digest = hashlib.sha256()
 
@@ -45,17 +45,19 @@ def assemble_map(data, slug, source, expected):
 
     (folder / "assets").mkdir(exist_ok=True)
     for index, tile in enumerate(tiles):
-        exported = recorded[index]
         item = manifest["tilesets"][index]
         target = f"assets/tileset-{index}.png"
-        if not (tile["name"] == exported["name"] == item["name"]
-                and exported["image"] == item["image_url"] == target):
+        if tile["name"] != item["name"] or item["image_url"] != target:
             raise ValueError(f"{slug}: tileset {index} no longer matches the recording")
         copy_image(tile["image"], folder / target)
+        tile["image"] = target
     if slug == "pku-public-situation":
         copy_image("preview.png", folder / "preview.png", data / "map-packs/pku/preview.png")
+    grid = (json.dumps(tiled, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    digest.update(grid)
     if digest.hexdigest() != expected:
-        raise ValueError(f"{slug}: artwork changed. Review the recording before updating its digest to {digest.hexdigest()}")
+        raise ValueError(f"{slug}: map changed. Review the recording before updating its digest to {digest.hexdigest()}")
+    (folder / "tiled-map.json").write_bytes(grid)
 
 
 def build(destination):
