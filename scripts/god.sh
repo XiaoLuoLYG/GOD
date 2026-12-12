@@ -764,10 +764,11 @@ setup_deps() {
   [[ "$runtime_required" == "1" ]] || return 0
 
   if [[ "$RUNTIME_ROOT" == "$MANAGED_RUNTIME" ]]; then
-    (cd "$BACKEND_ROOT" && uv run --no-sync python "$ROOT_DIR/scripts/god_runtime.py")
+    (cd "$BACKEND_ROOT" && uv run --no-sync python "$ROOT_DIR/scripts/god_runtime.py" --sync)
+  else
+    log "Syncing external agent runtime Python dependencies"
+    (cd "$RUNTIME_ROOT" && uv sync --locked --quiet)
   fi
-  log "Syncing agent runtime Python dependencies"
-  (cd "$RUNTIME_ROOT" && uv sync --locked --quiet)
 
   [[ "$RUNTIME_MODE" == "dev" ]] || return 0
   local runtime_frontend="$RUNTIME_ROOT/jiuwenswarm/channels/web/frontend"

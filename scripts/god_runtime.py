@@ -5,8 +5,10 @@ import http.client
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 from urllib.request import urlopen
 import zipfile
 
@@ -79,6 +81,32 @@ def install(dest, digest, name):
         print("[GOD] JiuwenSwarm verified and installed", flush=True)
 
 
+def sync_dependencies(dest):
+    # uv retries registry downloads, but the pinned Git dependencies use a separate Git process.
+    command = ["uv", "sync", "--locked", "--quiet"]
+    if os.name == "nt":
+        command.append("--managed-python")
+    env = os.environ.copy()
+    env.pop("VIRTUAL_ENV", None)  # The installer is launched from the backend environment.
+    transient = ("curl 18 ", "curl 28 ", "curl 56 ", "curl 92 ", "early eof",
+                 "connection reset", "connection timed out", "remote end hung up")
+    print("[GOD] Syncing JiuwenSwarm dependencies. The first download can take a few minutes.", flush=True)
+    for attempt in range(3):
+        result = subprocess.run(command, cwd=dest, env=env, stderr=subprocess.PIPE,
+                                encoding="utf-8", errors="replace")
+        if result.returncode == 0:
+            return
+        if attempt == 2 or not any(reason in result.stderr.lower() for reason in transient):
+            print(result.stderr, file=sys.stderr)
+            raise SystemExit("[GOD] JiuwenSwarm setup failed. Check the error above and run start again. "
+                             "Run configure to choose a different backend.")
+        print(f"[GOD] Download interrupted. Retrying JiuwenSwarm setup ({attempt + 2}/3).", flush=True)
+        time.sleep(2 ** (attempt + 1))
+
+
 if __name__ == "__main__":
     sha256, filename = PIN.read_text(encoding="ascii").split()
-    install(PIN.parent.parent / ".god" / ("jiuwen-" + sha256[:12]), sha256, filename)
+    destination = PIN.parent.parent / ".god" / ("jiuwen-" + sha256[:12])
+    install(destination, sha256, filename)
+    if sys.argv[1:] == ["--sync"]:
+        sync_dependencies(destination)

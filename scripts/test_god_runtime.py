@@ -2,6 +2,7 @@
 
 import hashlib
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -43,6 +44,31 @@ class RuntimeInstallTest(unittest.TestCase):
                 self.assertEqual(path.read_text(), "fixture")
         with patch.object(runtime, "urlopen", side_effect=AssertionError("unexpected download")):
             runtime.install(self.dest, digest, self.archive.name)
+
+    @patch("god_runtime.time.sleep")
+    @patch("god_runtime.subprocess.run")
+    def test_interrupted_git_fetch_retries_same_lock(self, run, sleep):
+        run.side_effect = [
+            subprocess.CompletedProcess([], 1, stderr="error: RPC failed; curl 18 transfer closed"),
+            subprocess.CompletedProcess([], 0, stderr=""),
+        ]
+        runtime.sync_dependencies(self.dest)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+        self.assertIn("--locked", run.call_args.args[0])
+        self.assertEqual(run.call_args.kwargs["cwd"], self.dest)
+        sleep.assert_called_once()
+
+    @patch("god_runtime.time.sleep")
+    @patch("god_runtime.subprocess.run")
+    def test_sync_stops_on_permanent_error_or_after_three_attempts(self, run, sleep):
+        for error, count in [("lockfile needs to be updated", 1), ("fatal: early EOF", 3)]:
+            with self.subTest(error=error):
+                run.reset_mock()
+                run.return_value = subprocess.CompletedProcess([], 1, stderr=error)
+                with self.assertRaisesRegex(SystemExit, "JiuwenSwarm"):
+                    runtime.sync_dependencies(self.dest)
+                self.assertEqual(run.call_count, count)
 
     def test_untrusted_download_is_never_extracted(self):
         self.package()

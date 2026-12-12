@@ -64,8 +64,16 @@ def check_optional_runtime(root: Path, fixture: Path) -> None:
     for project in (fixture, runtime):
         (project / "pyproject.toml").write_text('[project]\nname="fixture"\nversion="0.1"\nrequires-python=">=3.11"\n')
         subprocess.run(["uv", "lock"], env=env, cwd=project, check=True, timeout=60)
+    from god_runtime import REQUIRED
+
+    for name in REQUIRED:
+        path = runtime / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    (runtime / (".god-" + digest)).touch()
+    installer = (root / "scripts/god_runtime.py").read_text(encoding="utf-8")
     (scripts / "god_runtime.py").write_text(
-        'from pathlib import Path\nimport sys\nPath(__file__).with_name("installer").write_text(sys.prefix, encoding="utf8")'
+        installer + '\nPIN.with_name("installer").write_text(sys.prefix, encoding="utf8")\n', encoding="utf-8"
     )
     command = ["cmd.exe", "/d", "/c", r"scripts\god.cmd"] if os.name == "nt" else ["bash", "scripts/god.sh"]
     marker = scripts / "installer"

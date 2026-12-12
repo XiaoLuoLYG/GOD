@@ -1113,11 +1113,12 @@ function Setup-Dependencies {
   }
 
   if ($script:RuntimeRoot -eq $script:ManagedRuntime) {
-    $install = @("run", "--no-sync", "--managed-python", "python", (Join-Path $PSScriptRoot "god_runtime.py"))
+    $install = @("run", "--no-sync", "--managed-python", "python", (Join-Path $PSScriptRoot "god_runtime.py"), "--sync")
     Invoke-CheckedCommand -FilePath $uv -Arguments $install -WorkingDirectory $script:BackendRoot
+  } else {
+    Write-GodLog "Syncing external agent runtime Python dependencies"
+    Invoke-CheckedCommand -FilePath $uv -Arguments @("sync", "--locked", "--managed-python") -WorkingDirectory $script:RuntimeRoot
   }
-  Write-GodLog "Syncing agent runtime Python dependencies"
-  Invoke-CheckedCommand -FilePath $uv -Arguments @("sync", "--locked", "--managed-python") -WorkingDirectory $script:RuntimeRoot
 
   if ($script:RuntimeMode -ne "dev") { return }
   $runtimeFrontend = Join-PathMany $script:RuntimeRoot "jiuwenswarm" "channels" "web" "frontend"
