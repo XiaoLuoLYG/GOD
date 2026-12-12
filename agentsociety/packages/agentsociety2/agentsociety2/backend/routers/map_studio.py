@@ -20,6 +20,7 @@ REFERENCE_UPLOAD_CHUNK_BYTES = 1024 * 1024
 class MapValidationStatus(BaseModel):
     ok: bool
     errors: list[str] = Field(default_factory=list)
+    issues: list[dict[str, str]] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
 

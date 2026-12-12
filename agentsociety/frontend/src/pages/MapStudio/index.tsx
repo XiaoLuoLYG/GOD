@@ -35,6 +35,8 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { fetchCustom, resolveAppUrl } from '../../components/fetch';
 import LanguageToggle from '../../components/LanguageToggle';
+import ValidationPanel from './ValidationPanel';
+import type { MapIssue } from './validation';
 import './style.css';
 
 const { Text, Title } = Typography;
@@ -44,6 +46,7 @@ const MAP_HEIGHT = 100;
 type MapValidationStatus = {
     ok: boolean;
     errors: string[];
+    issues?: MapIssue[];
     warnings: string[];
 };
 
@@ -168,7 +171,8 @@ export default function MapStudioPage() {
     const [showCollisionOverlay, setShowCollisionOverlay] = useState(true);
     const [collisionStrokes, setCollisionStrokes] = useState<Array<Array<{ x: number; y: number; blocked: boolean }>>>([]);
     const [painting, setPainting] = useState(false);
-    const [collisionEdits, setCollisionEdits] = useState<Array<{ x: number; y: number; blocked: boolean }>>([]);
+    const [anchorDirty, setAnchorDirty] = useState(false);
+    const [locationPage, setLocationPage] = useState(1);
     const [generating, setGenerating] = useState(false);
     const [saving, setSaving] = useState(false);
     const [publishing, setPublishing] = useState(false);
@@ -299,6 +303,8 @@ export default function MapStudioPage() {
     };
 
     const updateDraftLocation = (locationId: string, patch: Partial<MapStudioLocation>) => {
+        if (saving || publishing || generating) return;
+        setAnchorDirty(true);
         setDraft((current) => {
             if (!current) return current;
             return {
@@ -344,20 +350,21 @@ export default function MapStudioPage() {
         return cells;
     }, [collisionBaseStats.showSavedWalkableOverlay, draft?.collision_data]);
 
+    const collisionEdits = useMemo(() => {
+        const edits = collisionStrokes.flat();
+        return Array.from(new Map(edits.map(edit => [collisionKey(edit.x, edit.y), edit])).values());
+    }, [collisionStrokes]);
+    const dirty = anchorDirty || collisionEdits.length > 0;
+    const busy = generating || saving || publishing;
+
     const pendingCollision = useMemo(() => {
         const cells = new Map<string, boolean>();
         collisionEdits.forEach((edit) => cells.set(collisionKey(edit.x, edit.y), edit.blocked));
         return cells;
     }, [collisionEdits]);
 
-    const editsFromStrokes = (strokes: Array<Array<{ x: number; y: number; blocked: boolean }>>) => {
-        const cells = new Map<string, { x: number; y: number; blocked: boolean }>();
-        strokes.flat().forEach((edit) => cells.set(collisionKey(edit.x, edit.y), edit));
-        return Array.from(cells.values());
-    };
-
     const paintTile = (tile: { x: number; y: number }, startStroke = false) => {
-        if (brushMode === 'anchor') return;
+        if (brushMode === 'anchor' || busy) return;
         const radius = Math.floor(brushSize / 2);
         const stroke = Array.from({ length: brushSize }, (_, yOffset) => (
             Array.from({ length: brushSize }, (_, xOffset) => {
@@ -378,7 +385,6 @@ export default function MapStudioPage() {
                         ? Array.from(new Map([...item, ...uniqueStroke].map((edit) => [collisionKey(edit.x, edit.y), edit])).values())
                         : item
                 ));
-            setCollisionEdits(editsFromStrokes(next));
             return next;
         });
     };
@@ -408,11 +414,7 @@ export default function MapStudioPage() {
     }, [collisionBaseStats.savedBlocked, collisionBaseStats.savedWalkable, collisionEdits]);
 
     const undoCollisionStroke = () => {
-        setCollisionStrokes((items) => {
-            const next = items.slice(0, -1);
-            setCollisionEdits(editsFromStrokes(next));
-            return next;
-        });
+        if (!busy) setCollisionStrokes(items => items.slice(0, -1));
     };
 
     const submitDraft = async () => {
@@ -442,9 +444,10 @@ export default function MapStudioPage() {
                 });
             }
             setDraft(next);
+            setLocationPage(1);
             setSelectedLocationId(next.locations[0]?.id || '');
             setPublishMapId(next.map_id);
-            setCollisionEdits([]);
+            setAnchorDirty(false);
             setCollisionStrokes([]);
             setImageConfig((current) => ({ ...current, image_api_key: '' }));
             void loadImageStatus(true);
@@ -472,7 +475,7 @@ export default function MapStudioPage() {
             });
             setDraft(next);
             setPublished(null);
-            setCollisionEdits([]);
+            setAnchorDirty(false);
             setCollisionStrokes([]);
             messageApi.success(copy('messages.saved'));
         } catch (error) {
@@ -564,7 +567,7 @@ export default function MapStudioPage() {
             });
             setDraft(next);
             setPublished(null);
-            setCollisionEdits([]);
+            setAnchorDirty(false);
             setCollisionStrokes([]);
             setImageConfig((current) => ({ ...current, image_api_key: '' }));
             void loadImageStatus(true);
@@ -578,7 +581,7 @@ export default function MapStudioPage() {
     };
 
     const commitPointerTile = (event: React.PointerEvent<HTMLElement>) => {
-        if (!draft) return;
+        if (!draft || busy) return;
         const tile = tileFromPointer(event);
         if (!tile) return;
         if (brushMode !== 'anchor') {
@@ -591,7 +594,7 @@ export default function MapStudioPage() {
         if (!nextLocation) return;
         const updated = { ...nextLocation, anchor_tile: tile };
         updateDraftLocation(targetId, { anchor_tile: tile });
-        void saveCalibration([updated]);
+        void saveCalibration(draft.locations.map(item => item.id === targetId ? updated : item));
     };
 
     const columns: ColumnsType<MapStudioLocation> = [
@@ -619,6 +622,7 @@ export default function MapStudioPage() {
                 <Space.Compact size="small">
                     <InputNumber
                         className="map-studio-anchor-input"
+                        disabled={busy}
                         min={0}
                         max={MAP_WIDTH - 1}
                         value={record.anchor_tile.x}
@@ -628,6 +632,7 @@ export default function MapStudioPage() {
                     />
                     <InputNumber
                         className="map-studio-anchor-input"
+                        disabled={busy}
                         min={0}
                         max={MAP_HEIGHT - 1}
                         value={record.anchor_tile.y}
@@ -715,14 +720,18 @@ export default function MapStudioPage() {
                         <Card
                             className="map-studio-card"
                             title={<Space><CompassOutlined />{copy('canvas.title')}</Space>}
-                            extra={draft && <Tag color={draft.validation.ok ? 'green' : 'orange'}>{draft.status}</Tag>}
+                            extra={draft && (
+                                <Tag color={!dirty && draft.validation.ok ? 'green' : 'orange'}>
+                                    {copy(dirty ? 'repair.edited' : draft.validation.ok ? 'repair.ready' : 'repair.fix')}
+                                </Tag>
+                            )}
                         >
                             {draft ? (
                                 <div
                                     className="map-studio-canvas"
                                     data-brush={brushMode}
                                     onPointerDown={(event) => {
-                                        if (brushMode === 'anchor') return;
+                                        if (brushMode === 'anchor' || busy) return;
                                         setPainting(true);
                                         const tile = tileFromPointer(event);
                                         if (tile) paintTile(tile, true);
@@ -894,10 +903,10 @@ export default function MapStudioPage() {
                                 </details>
                             </Form>
                             <Space wrap className="map-studio-actions">
-                                <Button type="primary" icon={<RocketOutlined />} loading={generating} onClick={submitDraft}>
+                                <Button type="primary" icon={<RocketOutlined />} disabled={dirty || saving || publishing} loading={generating} onClick={submitDraft}>
                                     {copy('generate.generateMap')}
                                 </Button>
-                                <Button icon={<ReloadOutlined />} disabled={!draft} loading={generating} onClick={regenerateImage}>
+                                <Button icon={<ReloadOutlined />} disabled={!draft || dirty || saving || publishing} loading={generating} onClick={regenerateImage}>
                                     {copy('generate.regenerate')}
                                 </Button>
                             </Space>
@@ -962,13 +971,12 @@ export default function MapStudioPage() {
                                         <Button onClick={() => setShowCollisionOverlay((value) => !value)}>
                                             {copy(showCollisionOverlay ? 'calibrate.hideCollision' : 'calibrate.showCollision')}
                                         </Button>
-                                        <Button disabled={!collisionStrokes.length} onClick={undoCollisionStroke}>
+                                        <Button disabled={busy || !collisionStrokes.length} onClick={undoCollisionStroke}>
                                             {copy('calibrate.undo')}
                                         </Button>
                                         <Button
-                                            disabled={!collisionEdits.length}
+                                            disabled={busy || !collisionEdits.length}
                                             onClick={() => {
-                                                setCollisionEdits([]);
                                                 setCollisionStrokes([]);
                                             }}
                                         >
@@ -979,13 +987,15 @@ export default function MapStudioPage() {
                                         className="map-studio-location-table"
                                         rowKey="id"
                                         size="small"
-                                        pagination={draft.locations.length > 5 ? { pageSize: 5, size: 'small' } : false}
+                                        pagination={draft.locations.length > 5 ? {
+                                            current: locationPage, pageSize: 5, size: 'small', onChange: setLocationPage,
+                                        } : false}
                                         dataSource={draft.locations}
                                         columns={columns}
                                         tableLayout="fixed"
                                     />
                                     <div className="map-studio-calibration-footer">
-                                        <Button loading={saving} onClick={() => saveCalibration()}>
+                                        <Button disabled={generating || publishing} loading={saving} onClick={() => saveCalibration()}>
                                             {copy('calibrate.saveAndValidate')}
                                         </Button>
                                         <div className="map-studio-stat-tags">
@@ -996,18 +1006,28 @@ export default function MapStudioPage() {
                                         </div>
                                     </div>
                                     <div className="map-studio-validation-panel">
-                                        {draft.warnings.map((warning) => (
-                                            <Alert key={warning} type="warning" showIcon message={warning} />
-                                        ))}
-                                        <Alert
-                                            type={draft.validation.ok ? 'success' : 'error'}
-                                            showIcon
-                                            message={draft.validation.ok ? copy('validate.passed') : copy('validate.failed')}
-                                            description={
-                                                draft.validation.ok
-                                                    ? draft.package_path
-                                                    : draft.validation.errors.join(' ')
-                                            }
+                                        <ValidationPanel
+                                            validation={draft.validation}
+                                            warnings={draft.warnings}
+                                            placeholder={draft.style_reference_used === 'local_placeholder'}
+                                            path={draft.package_path}
+                                            busy={busy}
+                                            dirty={dirty}
+                                            locations={draft.locations.map(item => ({
+                                                id: item.id, label: localizeName(item, language), ...item.anchor_tile,
+                                            }))}
+                                            onLocate={(id, brush) => {
+                                                const index = draft.locations.findIndex(item => item.id === id);
+                                                setLocationPage(Math.floor(index / 5) + 1);
+                                                setSelectedLocationId(id);
+                                                setBrushMode(brush ? 'walkable' : 'anchor');
+                                                setShowCollisionOverlay(true);
+                                                imageRef.current?.scrollIntoView({ block: 'center' });
+                                            }}
+                                            onUnblock={tile => {
+                                                setCollisionStrokes(items => [...items, [{ ...tile, blocked: false }]]);
+                                                setShowCollisionOverlay(true);
+                                            }}
                                         />
                                         {preview && !published && (
                                             <Alert
@@ -1036,7 +1056,7 @@ export default function MapStudioPage() {
                                                 }}
                                             />
                                             <Space wrap>
-                                                <Button loading={saving} onClick={validateDraft}>
+                                                <Button loading={saving} disabled={dirty || generating || publishing} onClick={validateDraft}>
                                                     {copy('validate.validate')}
                                                 </Button>
                                                 <Tooltip title={draft.validation.ok ? '' : copy('validate.publishDisabled')}>
@@ -1044,7 +1064,7 @@ export default function MapStudioPage() {
                                                         type="primary"
                                                         icon={<CheckCircleOutlined />}
                                                         loading={publishing}
-                                                        disabled={!draft.validation.ok || !preview || !!published || saving || generating}
+                                                        disabled={dirty || !draft.validation.ok || !preview || !!published || saving || generating}
                                                         onClick={publishDraft}
                                                     >
                                                         {copy('validate.publish')}
@@ -1052,14 +1072,14 @@ export default function MapStudioPage() {
                                                 </Tooltip>
                                                 <Button
                                                     icon={<ExportOutlined />}
-                                                    disabled={!draft.validation.ok}
+                                                    disabled={dirty || busy || !draft.validation.ok}
                                                     onClick={exportMapPack}
                                                 >
                                                     {copy('validate.exportZip')}
                                                 </Button>
                                             </Space>
                                         </div>
-                                        {published && (
+                                        {published && !dirty && (
                                             <Alert
                                                 type="success"
                                                 showIcon

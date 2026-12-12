@@ -2,6 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { livePhase, pendingLaunch } from '../src/pages/Setup/launchProgress.ts';
 import { syncResidents } from '../src/pages/PixelReplay/residentSync.ts';
+import { repairGroups } from '../src/pages/MapStudio/validation.ts';
+
+test('show a blocked entrance once and keep unrelated routes and interactions actionable', () => {
+    const blocked = { group: 'collisions', location_id: 'gate', code: 'blocked' };
+    const route = { group: 'routes', location_id: 'lab', target_id: 'cafe' };
+    const interaction = { group: 'interactions', location_id: 'lab', interaction_id: 'read' };
+    const groups = repairGroups([
+        { group: 'routes', location_id: 'gate', target_id: 'cafe' },
+        { group: 'routes', location_id: 'lab', target_id: 'gate' },
+        blocked, route, interaction,
+    ]);
+    assert.deepEqual(groups, { collisions: [blocked], routes: [route], interactions: [interaction] });
+    assert.deepEqual(repairGroups([route]), { routes: [route] });
+    assert.deepEqual(repairGroups([]), {});
+});
 
 test('busy and offline sessions keep the saved config without attempting to add residents', async () => {
     const unexpected = async () => assert.fail('must not sync');
