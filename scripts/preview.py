@@ -17,9 +17,9 @@ MAPS = ROOT / "agentsociety/custom/maps"
 # Pin both the ordered artwork and the grid so live edits cannot silently change a recording.
 REPLAYS = {
     "god-town": ("the_ville/visuals/the_ville_jan7.json",
-                 "51b087672d3966c3d1a25db712abeb42bbad4c7cc39701a29aa005acf6453af2"),
+                 "1fa040a30c7c823c4c044b9076f969bbec87bd015e48f8fad65bfdf981d3fcaf"),
     "pku-public-situation": ("pku/visuals/map.json",
-                             "41e2bcc6537eb3d14ef9b351a07b8035198d7a8d17dec67f50adf750228843d5"),
+                             "b3ed14729ab9018d9fd018e736010916f6f8061444ccaebc8ac8184cd1ee08ca"),
 }
 
 
@@ -32,9 +32,9 @@ def assemble_map(data, slug, source, expected):
         raise ValueError(f"{slug}: tileset count changed")
     digest = hashlib.sha256()
 
-    def copy_image(relative, *targets):
-        path = (source.parent / relative).resolve()
-        if not path.is_relative_to(source.parent) or path.suffix.lower() != ".png":
+    def copy_image(relative, *targets, root=source.parent):
+        path = (root / relative).resolve()
+        if not path.is_relative_to(root) or path.suffix.lower() != ".png":
             raise ValueError(f"{slug}: invalid map image path")
         image = path.read_bytes()
         digest.update(hashlib.sha256(image).digest())
@@ -53,6 +53,18 @@ def assemble_map(data, slug, source, expected):
         tile["image"] = target
     if slug == "pku-public-situation":
         copy_image("preview.png", folder / "preview.png", data / "map-packs/pku/preview.png")
+    # Keep old map/characters URLs without shipping a second copy of the agent pack.
+    replay = json.loads((folder.parent / "manifest.json").read_text(encoding="utf-8"))
+    pack = (data / "agent-packs" / replay["agent_pack"]).resolve()
+    if pack.parent != (data / "agent-packs").resolve():
+        raise ValueError(f"{slug}: invalid agent pack")
+    (folder / "characters").mkdir(exist_ok=True)
+    for sprite in manifest["character_sprites"]:
+        filename = sprite["image_url"]
+        if filename != f"characters/{Path(filename).name}" or "\\" in filename:
+            raise ValueError(f"{slug}: invalid character path")
+        digest.update(filename.encode("utf-8"))
+        copy_image(filename, folder / filename, root=pack)
     grid = (json.dumps(tiled, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
     digest.update(grid)
     if digest.hexdigest() != expected:

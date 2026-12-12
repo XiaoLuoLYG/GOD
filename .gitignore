@@ -12,6 +12,8 @@ docs/site/public-data/replays/god-town/map/tiled-map.json
 docs/site/public-data/replays/pku-public-situation/map/tiled-map.json
 docs/site/public-data/replays/god-town/map/assets/tileset-*.png
 docs/site/public-data/replays/pku-public-situation/map/assets/tileset-*.png
+docs/site/public-data/replays/god-town/map/characters/
+docs/site/public-data/replays/pku-public-situation/map/characters/
 docs/site/public-data/replays/pku-public-situation/map/preview.png
 docs/site/public-data/map-packs/pku/preview.png
 
