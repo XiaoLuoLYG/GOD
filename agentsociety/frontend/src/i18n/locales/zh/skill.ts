@@ -92,6 +92,8 @@ export default {
         title: 'SKILL.md',
     },
     messages: {
+        duplicateFolder: '已存在同名技能目录，原文件已保留。请修改目录和技能名称后再上传。',
+        invalidArchive: '请选择只包含一个技能目录的 ZIP 压缩包，目录内需有 SKILL.md。',
         enableSuccess: '已启用',
         disableSuccess: '已禁用',
         reloadSuccess: '已重载',

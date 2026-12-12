@@ -23,18 +23,20 @@ API 端点：
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import shutil
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from agentsociety2.agent.skills import get_skill_registry
+from agentsociety2.backend.services.package_archives import safe_extract_zip
 from agentsociety2.logger import get_logger
 
 logger = get_logger()
@@ -184,6 +186,17 @@ async def scan_custom_skills(req: ScanRequest):
     )
 
 
+def _install_skill_directory(source: Path, workspace: str) -> Path:
+    dest = Path(workspace) / "custom" / "skills" / source.name
+    try:
+        # copytree creates the destination exclusively, including during concurrent imports.
+        shutil.copytree(source, dest)
+    except FileExistsError as exc:
+        raise HTTPException(409, "A skill with this folder name already exists") from exc
+    get_skill_registry().scan_custom(workspace)
+    return dest
+
+
 @router.post("/import", response_model=ImportResponse)
 async def import_skill(req: ImportRequest):
     """从外部路径导入 Agent Skill（复制到 custom/skills/）。"""
@@ -202,14 +215,7 @@ async def import_skill(req: ImportRequest):
             400, "workspace_path not provided and WORKSPACE_PATH not set"
         )
 
-    dest = Path(workspace) / "custom" / "skills" / source.name
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(str(source), str(dest))
-
-    reg = get_skill_registry()
-    reg.scan_custom(workspace)
+    dest = await run_in_threadpool(_install_skill_directory, source, workspace)
 
     logger.info(f"[Skills] Imported skill '{source.name}' from {source} → {dest}")
     return ImportResponse(
@@ -305,41 +311,19 @@ async def upload_skill(
     if not workspace:
         raise HTTPException(400, "workspace_path not provided and WORKSPACE_PATH not set")
 
-    data = await file.read()
-    try:
-        zf = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
-        raise HTTPException(400, "Invalid zip file")
+    with tempfile.TemporaryDirectory(prefix="god-skill-") as folder:
+        root = Path(folder)
+        try:
+            await run_in_threadpool(safe_extract_zip, file.file, root)
+        except (ValueError, zipfile.BadZipFile) as exc:
+            raise HTTPException(400, "Invalid skill zip file") from exc
+        entries = list(root.iterdir())
+        if len(entries) != 1 or not (entries[0] / "SKILL.md").is_file():
+            raise HTTPException(400, "Zip must contain one skill directory with SKILL.md")
+        dest = await run_in_threadpool(_install_skill_directory, entries[0], workspace)
 
-    # 找到顶层目录名
-    top_dirs = {n.split("/")[0] for n in zf.namelist() if "/" in n}
-    if len(top_dirs) != 1:
-        raise HTTPException(400, "Zip should contain exactly one top-level directory")
-    skill_dir_name = top_dirs.pop()
-
-    has_skill_md = any(
-        n == f"{skill_dir_name}/SKILL.md" or n.endswith("/SKILL.md")
-        for n in zf.namelist()
-    )
-    if not has_skill_md:
-        raise HTTPException(400, "Zip does not contain a SKILL.md file")
-
-    dest = Path(workspace) / "custom" / "skills" / skill_dir_name
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    zf.extractall(str(Path(workspace) / "custom" / "skills"))
-    zf.close()
-
-    reg = get_skill_registry()
-    reg.scan_custom(workspace)
-
-    logger.info(f"[Skills] Uploaded skill '{skill_dir_name}' to {dest}")
-    return ImportResponse(
-        success=True,
-        name=skill_dir_name,
-        message=f"Skill '{skill_dir_name}' uploaded",
-    )
+    logger.info(f"[Skills] Uploaded skill '{dest.name}' to {dest}")
+    return ImportResponse(success=True, name=dest.name, message=f"Skill '{dest.name}' uploaded")
 
 
 @router.post("/reload", response_model=SimpleResponse)
