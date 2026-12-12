@@ -41,50 +41,37 @@ jobs:
         with:
           version: "0.13.15"
           enable-cache: false
-      - name: Test English and Chinese decisions after removing unavailable choices
+      - name: Exercise both notebook forms against this checkout
+        if: github.event_name == 'push'
         run: |
-          cat > "$RUNNER_TEMP/panel.py" <<'PY'
-          from agentsociety2.agent.brains.kev import KevBrain
-          from agentsociety2.agent.brains.base import SkillChoiceRequest
-          from datetime import datetime
+          python3 - <<'PY'
+          import json, os
           from pathlib import Path
-          import json, asyncio, os
-          current=datetime.fromisoformat("2026-12-10T12:00:00+08:00")
-          raw={"situations":["社区旧书交换会招募志愿者。周六上午九点到十一点，现场帮忙两小时，可以报名。","社区旧书交换会招募志愿者。周六下午三点到五点，现场帮忙两小时，可以报名。"],"residents":["小齐想做志愿者，周六上午有空，下午必须上班。","许老师想来帮忙，周六上午要上课，下午有空。","阿文整天都在外地，不能到现场，但愿意远程帮忙。"],"options":["报名到场","询问能否远程帮忙","婉拒邀请"]}
-          trial={
-          "situations":["社区旧书交换会周六 09:00-11:00 招募志愿者。现场接待读者，或事后在家整理书单。","社区旧书交换会周六 15:00-17:00 招募志愿者。现场接待读者，或事后在家整理书单。"],
-          "residents":["小齐想当面接待读者，不喜欢做文书工作。","许老师喜欢在现场与人聊天，也愿意在家整理书单。","阿文乐意远程整理书单，擅长做表格。"],
-          "options":["报名到场","事后在家整理书单","这次不参加"]}
-          other={
-          "situations":["本周的图书交换会招志愿者，现场与线上岗位都开放。","活动转到线上，只剩整理电子书单的岗位。"],
-          "residents":["小魏只愿意现场服务，对整理书单没兴趣。","小严最喜欢独自在家整理书单，不喜欢现场活动。","安安这周工作太忙，没时间志愿服务。"],
-          "options":["到现场接待","在家整理书单","不参加"]}
-          async def main():
-              records=[]
-              prompts=[
-                  "Which option would this resident choose given their own constraints and the notice?",
-                  "根据我的意愿和收到的通知，从可行选项中选择我最想做的一件事。",
-                  "Select the option best matching this person's stated preference. Respect their dislikes. Choose only an action that is currently possible."
-              ]
-              for group, data, conflict in [('raw',raw,[[False,True],[True,False],[True,True]]),('preferences',trial,[[False,True],[True,False],[True,True]]),('new',other,[[False,True]]*3)]:
-                  for p in range(3):
-                      for i,person in enumerate(data["residents"]):
-                          for j,situation in enumerate(data["situations"]):
-                              options=data["options"][int(conflict[i][j]):]
-                              pair=[]
-                              for opt in [options,options[::-1]]:
-                                  req=SkillChoiceRequest(0,current,{"goal":person},{"inbox_messages":[{"content":situation}]},[],"",[])
-                                  answer,=await KevBrain().answer_choices(req,[(prompts[p],opt)])
-                                  pair.append(data['options'].index(answer))
-                              records.append((group,p,i,j,pair))
-                      print(group,p, ' '.join(''.join(map(str,t[-1])) for t in records[-6:]),flush=True)
-              Path(os.environ["RUNNER_TEMP"],"study.json").write_text(json.dumps({"records":records,"preferences":trial,"new":other},ensure_ascii=False))
-          asyncio.run(main())
+          notebook = Path('deploy/kev/club.ipynb')
+          source = ''.join(json.loads(notebook.read_text(encoding='utf-8'))['cells'][1]['source'])
+          other = Path("deploy/kev/compare.ipynb")
+          compare = "".join(json.loads(other.read_text(encoding="utf-8"))["cells"][1]["source"])
+          target = Path(os.environ["RUNNER_TEMP"]) / "notebook"
+          target.mkdir()
+          (target / "GOD").symlink_to(Path.cwd(), target_is_directory=True)
+          os.chdir(target)
+          scope = {}
+          exec(compile(compare, str(other), "exec"), scope)
+          calls = [line for line in scope["job"].stdout.splitlines() if "POST /v1/systemone " in line]
+          assert len(calls) == 12 and all("200 OK" in line for line in calls), calls
+          print("Successful local CPU calls for role comparison", len(calls))
+          trial = json.loads(Path("kev-choices.json").read_text(encoding="utf-8"))
+          assert len(trial["answers"]) == 3 and all(len(r) == 2 for r in trial["answers"])
+          for row in trial["answers"]:
+              for busy, pair in enumerate(row):
+                  assert len(pair) == 2 and all(busy <= i < len(trial["options"]) for i in pair)
+          print("Selections:", trial["answers"])
           PY
-          cd deploy/kev
-          python3 -c 'import importlib, os; importlib.import_module("try").run_task([os.environ["RUNNER_TEMP"] + "/panel.py"])'
+          cp .god/kev/kev-model.json "$RUNNER_TEMP/notebook/"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: kev-choices-check
-          path: ${{ runner.temp }}/study.json
+          name: kev-reading-club
+          path: |
+            ${{ runner.temp }}/notebook/kev-model.json
+            ${{ runner.temp }}/notebook/kev-choices.json
