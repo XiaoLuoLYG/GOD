@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { get } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
-import test from 'node:test'
+import test, { after } from 'node:test'
+
+const cache = mkdtempSync(join(tmpdir(), 'god-vite-proxy-'))
+after(() => rmSync(cache, { recursive: true, force: true, maxRetries: 3 }))
 
 const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 const viteBin = fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url))
@@ -26,7 +32,10 @@ async function startVite(environment, viteArguments = []) {
     [viteBin, '--host', '127.0.0.1', '--port', String(port), '--strictPort', ...viteArguments],
     {
       cwd: frontendDir,
-      env: { ...process.env, ...environment, GOD_FRONTEND_PORT: String(port) },
+      env: {
+        ...process.env, ...environment,
+        NODE_ENV: 'test', GOD_FRONTEND_PORT: String(port), GOD_TEST_VITE_CACHE: cache,
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   )

@@ -16,7 +16,6 @@ import {
     Upload,
     message,
 } from 'antd';
-import type { FormInstance } from 'antd/es/form';
 import {
     BgColorsOutlined,
     CheckCircleOutlined,
@@ -63,8 +62,7 @@ export type AgentEditorSaveMeta = {
 type AgentEditorModalProps = {
     open: boolean;
     editingAgentId: number | null;
-    form: FormInstance<AgentFormValues>;
-    initialValues?: AgentFormValues | null;
+    initialValues: AgentFormValues | null;
     agentClasses?: AgentClassInfo[];
     width?: number;
     minAgentId?: number;
@@ -320,7 +318,6 @@ const slugify = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9_
 export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     open,
     editingAgentId,
-    form,
     initialValues,
     agentClasses = [],
     width = 980,
@@ -860,14 +857,14 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     };
 
     useEffect(() => {
-        if (!open) return;
+        if (!open || !initialValues) return;
         // Responses from a closed editor must never update a different resident.
         const scope = new AbortController();
         generationScope.current = scope;
         setGenerating(false);
         setCharacterGenerating(false);
         setGenerationRound(0);
-        const values = initialValues || form.getFieldsValue(true);
+        const values = initialValues;
         const profile = safeParseObject(values.profile_json || '{}', {});
         const kwargs = safeParseObject(values.kwargs_json || '{}', {});
         const studio = asRecord(profile.agent_studio);
