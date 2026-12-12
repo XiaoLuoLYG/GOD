@@ -53,6 +53,10 @@ def run():
         from run import parse_args
         parse_args()
         task = [str(SCENE / "run.py"), *sys.argv[1:]]
+    run_task(task)
+
+
+def run_task(task):
     python = prepare()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
