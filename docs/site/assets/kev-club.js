@@ -65,7 +65,7 @@ export async function mount(locale, seek) {
   el("cases").setAttribute("aria-label", say("选择实验条件", "Choose a scenario"));
   document.querySelector("[data-step-range]").setAttribute("aria-label", say("回放进度", "Replay step"));
 
-  el("meet").href = "meet.html?lang=" + locale;
+  if (el("meet")) el("meet").href = "meet.html?lang=" + locale;
   const frame = el("local");
   frame.title = say("写一条通知，在本机试算", "Try a short notice locally");
   frame.onload = () => {

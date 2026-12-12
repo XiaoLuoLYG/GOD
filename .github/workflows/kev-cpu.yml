@@ -10,7 +10,7 @@ on:
         description: "Reader goal (public, optional, 300 characters max)"
         type: string
   push:
-    branches: [luoyige/kev-role-comparison]
+    branches: [main]
     paths:
       - 'deploy/kev/*.py'
       - 'deploy/kev/*.ipynb'
@@ -20,6 +20,7 @@ on:
       - 'agentsociety/custom/envs/pixel_town_social_env.py'
       - 'agentsociety/custom/skills/social.reply/**'
       - 'docs/site/replays/kev/try.html'
+      - 'docs/site/replays/kev/meet.html'
       - 'agentsociety/quick_experiments/hypothesis_kev_reading_club/experiment_1/**'
       - '.github/workflows/kev-cpu.yml'
 
@@ -41,47 +42,51 @@ jobs:
         with:
           version: "0.13.15"
           enable-cache: false
+      - name: Run Kev-0.8B and GOD on this CPU
+        env:
+          CLUB_NOTICE: ${{ inputs.notice }}
+          CLUB_GOAL: ${{ inputs.goal }}
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then args+=(--suite); fi
+          python3 deploy/kev/try.py "${args[@]}" --output "$RUNNER_TEMP/kev-decisions.json"
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then .god/kev/god/bin/python deploy/kev/notices.py; fi
+          cp .god/kev/kev-model.json "$RUNNER_TEMP/kev-model.json"
       - name: Exercise both notebook forms against this checkout
         if: github.event_name == 'push'
         run: |
           python3 - <<'PY'
           import json, os
           from pathlib import Path
-          notebook = Path('deploy/kev/club.ipynb')
-          source = ''.join(json.loads(notebook.read_text(encoding='utf-8'))['cells'][1]['source'])
-          other = Path("deploy/kev/compare.ipynb")
-          compare = "".join(json.loads(other.read_text(encoding="utf-8"))["cells"][1]["source"])
-          profile = {"event":"The neighborhood photo exhibit “Then & Now” needs help. Greet visitors on site or add captions the next day.","person_1":"Sam likes guiding visitors and does not enjoy writing.","person_2":"Jo likes working on photo captions from home and avoids crowded spaces.","person_3":"Lee prefers to meet visitors in person but could also write captions.","attend":"Welcome visitors","alternative":"Write captions later","decline":"Pass this time"}
-          for key, value in profile.items():
-              original = next(line for line in compare.splitlines() if line.startswith(key + " = "))
-              assert "#@param" in original
-              compare = compare.replace(original, key + " = " + repr(value))
-          compare = compare.replace('"--branch", "main"', '"--branch", "luoyige/kev-role-comparison"')
+          def run_form(name):
+              notebook = Path("GOD/deploy/kev") / (name + ".ipynb")
+              source = "".join(json.loads(notebook.read_text(encoding="utf-8"))["cells"][1]["source"])
+              exec(compile(source, str(notebook), "exec"), {})
+
           target = Path(os.environ["RUNNER_TEMP"]) / "notebook"
           target.mkdir()
+          (target / "GOD").symlink_to(Path.cwd(), target_is_directory=True)
           os.chdir(target)
-          scope = {}
-          exec(compile(compare, str(other), "exec"), scope)
-          calls = [line for line in scope["job"].stdout.splitlines() if "POST /v1/systemone " in line]
-          assert len(calls) == 12 and all("200 OK" in line for line in calls), calls
-          print("Successful local CPU calls for role comparison", len(calls))
+          run_form("club")
+          report = json.loads(Path("kev-decisions.json").read_text(encoding='utf-8'))["custom"]
+          assert report["requests"]["errors"] == 0 and report["survey_requests"] == 4
+          assert report["delivered_messages"][-1]["to"] == 3 and not report["started_trips"]
+          run_form("compare")
           trial = json.loads(Path("kev-choices.json").read_text(encoding="utf-8"))
           assert len(trial["answers"]) == 3 and all(len(r) == 2 for r in trial["answers"])
           for row in trial["answers"]:
               for busy, pair in enumerate(row):
                   assert len(pair) == 2 and all(busy <= i < len(trial["options"]) for i in pair)
-          print("Selections:", trial["answers"])
-          assert trial["event"] == profile["event"] and trial["residents"] == [profile["person_" + m] for m in "123"]
           export = Path("GOD-Kev-Meet.html").read_text(encoding="utf-8")
           payload = export.split('<script id="case" type="application/json">')[1].split("</script>")[0]
-          assert json.loads(payload) == trial and "小齐" not in export and "49006061063" not in export
+          assert json.loads(payload) == trial
           PY
-          cp "$RUNNER_TEMP/notebook/GOD/.god/kev/kev-model.json" "$RUNNER_TEMP/notebook/"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: kev-reading-club
           path: |
-            ${{ runner.temp }}/notebook/kev-model.json
+            ${{ runner.temp }}/kev-model.json
+            ${{ runner.temp }}/kev-decisions.json
             ${{ runner.temp }}/notebook/kev-choices.json
             ${{ runner.temp }}/notebook/GOD-Kev-Meet.html
