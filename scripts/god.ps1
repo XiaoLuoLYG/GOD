@@ -1082,7 +1082,8 @@ function Ensure-BackendDependencies {
   }
   $uv = Get-ToolPath @("uv")
   Write-GodLog "Ensuring backend Python dependencies (first run may take several minutes)"
-  Invoke-CheckedCommand -FilePath $uv -Arguments @("sync", "--managed-python") -WorkingDirectory $script:BackendRoot
+  $sync = @("sync", "--managed-python", "--locked", "--no-dev", "--inexact")
+  Invoke-CheckedCommand -FilePath $uv -Arguments $sync -WorkingDirectory $script:BackendRoot
 }
 
 function Setup-Dependencies {
@@ -1102,8 +1103,7 @@ function Setup-Dependencies {
   $node = Get-ToolPath @("node.exe", "node")
   $installFrontend = Join-PathMany $script:RootDir "scripts" "god_frontend_deps.mjs"
 
-  Write-GodLog "Syncing backend Python dependencies"
-  Invoke-CheckedCommand -FilePath $uv -Arguments @("sync", "--managed-python") -WorkingDirectory $script:BackendRoot
+  Ensure-BackendDependencies
 
   $backendFrontend = Join-Path $script:BackendRoot "frontend"
   Invoke-CheckedCommand -FilePath $node -Arguments @($installFrontend, "control-room") -WorkingDirectory $backendFrontend
@@ -1261,7 +1261,7 @@ function Start-Backend {
     "`$env:BACKEND_PORT = $(Quote-PSLiteral ([string]$script:GodBackendPort))",
     "`$env:AGENTSOCIETY_LIVE_STEP_TIMEOUT = $(Quote-PSLiteral $script:GodLiveStepTimeout)",
     "`$env:BACKEND_LOG_LEVEL = $(Quote-PSLiteral $backendLogLevel)",
-    (Get-DetachedNativeExecLine -FilePath $uv -ArgumentExpression "run python -m agentsociety2.backend.run --log-level $(Quote-PSLiteral $backendLogLevel)" -LogPath $script:BackendLog)
+    (Get-DetachedNativeExecLine -FilePath $uv -ArgumentExpression "run --locked --no-dev python -m agentsociety2.backend.run --log-level $(Quote-PSLiteral $backendLogLevel)" -LogPath $script:BackendLog)
   ) -join "; "
   Start-DetachedService -SessionName "god-backend" -PidFile $script:BackendPidFile -Command $backendCmd -LogPath $script:BackendLog
 

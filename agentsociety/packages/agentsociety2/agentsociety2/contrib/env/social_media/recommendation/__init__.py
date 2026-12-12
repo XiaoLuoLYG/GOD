@@ -11,8 +11,16 @@ Recommendation Module for SocialMediaSpace
 from .models import Item, Rating, UserPreference, FeedCache, RecommendationHistory
 from .storage import RecommendationStorageManager
 
-from .algorithms.core import RecommenderAlgorithm, RatingMatrix
-from .algorithms.mf import MFRecommender, MFConfig
+try:
+    from .algorithms.core import RecommenderAlgorithm, RatingMatrix
+    from .algorithms.mf import MFRecommender, MFConfig
+except ModuleNotFoundError as exc:
+    if exc.name not in {"torch", "pandas", "scipy", "sklearn"}:
+        raise
+    raise ModuleNotFoundError(
+        "Training or loading a recommender requires the recommendation extra. In agentsociety/ run "
+        "'uv sync --inexact --package agentsociety2 --extra recommendation'."
+    ) from exc
 from .service import RecommendationService, ServiceConfig
 from .trainer import IncrementalTrainer, TrainerConfig
 

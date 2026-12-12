@@ -597,9 +597,6 @@ class ExperimentRunner:
 
 def main():
     """命令行入口"""
-    # 早期环境变量验证（在任何操作之前）
-    _validate_env_early()
-
     parser = argparse.ArgumentParser(
         description="Run AgentSociety2 simulation experiment"
     )
@@ -640,6 +637,7 @@ def main():
     )
 
     args = parser.parse_args()
+    _validate_env_early()
 
     # 设置日志级别
     set_logger_level(args.log_level)

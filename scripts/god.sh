@@ -756,7 +756,7 @@ setup_deps() {
 
   if [[ ! -d "$BACKEND_ROOT/.venv" || "${GOD_FORCE_SETUP:-0}" == "1" ]]; then
     log "Syncing backend Python dependencies"
-    (cd "$BACKEND_ROOT" && uv sync)
+    (cd "$BACKEND_ROOT" && uv sync --locked --no-dev --inexact)
   fi
 
   (cd "$BACKEND_ROOT/frontend" && node "$ROOT_DIR/scripts/god_frontend_deps.mjs" "control-room")
@@ -887,7 +887,7 @@ start_backend() {
   backend_cmd+=" && export BACKEND_PORT=$(shell_quote "$GOD_BACKEND_PORT")"
   backend_cmd+=" && export AGENTSOCIETY_LIVE_STEP_TIMEOUT=$(shell_quote "$GOD_LIVE_STEP_TIMEOUT")"
   backend_cmd+=" && export BACKEND_LOG_LEVEL=$(shell_quote "$backend_log_level")"
-  backend_cmd+=" && exec uv run python -m agentsociety2.backend.run --log-level $(shell_quote "$backend_log_level") >> $(shell_quote "$LOG_DIR/backend.log") 2>&1"
+  backend_cmd+=" && exec uv run --locked --no-dev python -m agentsociety2.backend.run --log-level $(shell_quote "$backend_log_level") >> $(shell_quote "$LOG_DIR/backend.log") 2>&1"
   start_detached_service "god-backend" "$BACKEND_PID_FILE" "$backend_cmd"
 
   wait_for_port "$GOD_BACKEND_PORT" "Backend" 120 "$BACKEND_PID_FILE" GOD_BACKEND_PORT
