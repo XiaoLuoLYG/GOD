@@ -42,8 +42,8 @@ def prepare():
 
 def run():
     # Validate inputs and handle --help before installing anything.
-    if sys.argv[1:] == ["--label-notices"]:
-        task = [str(Path(__file__).with_name("notices.py"))]
+    if sys.argv[1:] in (["--label-notices"], ["--label-notices", "--include-training"]):
+        task = [str(Path(__file__).with_name("notices.py")), "--score", *sys.argv[2:]]
     else:
         sys.path.insert(0, str(SCENE))
         from run import parse_args

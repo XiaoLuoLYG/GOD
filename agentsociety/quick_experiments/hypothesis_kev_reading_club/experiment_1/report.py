@@ -29,7 +29,7 @@ def report(run_dir: Path) -> dict:
             when = entry["time"]
             calls["kev"] += action["kev_requests"]
             calls["llm"] += action["llm_requests"]
-            calls["errors"] += int("error" in action or not entry["result"].get("ok"))
+            calls["errors"] += int("error" in action or not action.get("ok", entry["result"].get("ok")))
             if action["route"] in ("waiting", "idle"):
                 calls[action["route"]] += 1
             choice = {"time": when, "resident": resident, "action": action["id"], "route": action["route"]}

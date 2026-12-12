@@ -133,12 +133,18 @@ def _communication_actions(profile: dict, observed: dict, delivered: dict) -> di
 
 
 def _location_mentioned(place: dict, messages: list[dict]) -> str:
-    names = [name.casefold() for name in [place.get("name"), *(place.get("aliases") or [])]
-             if isinstance(name, str) and name]
+    # Pixel Town exposes localized aliases and stable public IDs, e.g. "park".
+    aliases = [place.get("name"), *(place.get("aliases") or [])]
+    place_id = str(place.get("id", ""))
+    if re.fullmatch(r"[a-zA-Z_]+", place_id):
+        aliases.append(place_id.replace("_", " "))
+    names = {s.casefold() for s in aliases if isinstance(s, str) and s}
     for message in reversed(messages[-5:]):
         content = str(message.get("content") or "")
         text = content.casefold()
-        if any(text == name or (len(name) > 1 and name in text) for name in names):
+        if any(text == name or (len(name) > 1 and (
+            re.search(rf"(?a:\b{re.escape(name)}\b)", text) if name.isascii() else name in text
+        )) for name in names):
             return f"我收到{message.get('sender_name') or '对方'}的消息「{content}」。"
     return ""
 
@@ -266,6 +272,7 @@ class KevBrain(AgentBrain):
         inputs = {k: v for k, v in state.items() if k not in ("time", "recent_actions")}
         inputs.update(options=options, receipts=self.delivered, count=observation.get("message_count"),
                       senders=[m.get("sender_id") for m in _messages(observation)[-5:]],
+                      contacts=[p.get("agent_id") for p in observation.get("nearby_agents") or [] if isinstance(p, dict)],
                       phase=observation.get("current_phase"), location=observation.get("location_id"))
         return hashlib.sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
@@ -347,6 +354,7 @@ class KevBrain(AgentBrain):
 
     def record_action_result(self, decision: dict, effects: list[dict], ok: bool) -> None:
         trace = decision["action_decision"]
+        trace["ok"] = bool(ok)
         self.calls["kev"] += trace["kev_requests"]
         self.calls["llm"] += trace["llm_requests"]
         key, args = trace["id"], decision.get("args", {})

@@ -15,6 +15,7 @@ SCENE = Path(__file__).resolve().parent
 NOTICES = {
     "library": "",
     "market": "三点读书会已确定改在柳树市场举行。",
+    "park": "The 3 pm book club is confirmed at the park. Please go there now.",
     "cancelled": "原定在图书馆举行的三点读书会已取消，请不要出发。",
     "tentative": "三点读书会可能在图书馆，尚未确认，请原地等候。",
 }
@@ -97,7 +98,7 @@ def main():
                 assert recipients == expected, name
             assert all(m["text"] == result["notice"] for m in delivered[1:]), name
             trips = result["started_trips"]
-            assert [(t["resident"], t["to"]) for t in trips] == ([(3, name)] if name in ("library", "market") else []), name
+            assert [(t["resident"], t["to"]) for t in trips] == ([(3, name)] if name in ("library", "market", "park") else []), name
             assert not trips or trips[0]["time"] > delivered[-1]["time"], name
             calls = result["requests"]
             assert calls["kev"] + calls["idle"] + calls["waiting"] == 20, name

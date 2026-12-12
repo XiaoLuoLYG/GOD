@@ -222,6 +222,27 @@ def test_travel_commitment_uses_only_the_named_senders_latest_direct_notice():
     assert moves() == set()
 
 
+def test_english_venue_ids_work_even_when_the_map_omits_latin_aliases():
+    req = _request()
+    req.profile = {"travel_notice_from": 1}
+    req.catalog = [{"name": "map.navigate"}]
+    req.mounted_skill_ids = ["map.navigate"]
+    notice = {"sender_id": 1, "type": "direct"}
+    req.observation = {"inbox_messages": [notice], "known_locations": [
+        {"id": "library", "name": "学校图书馆", "aliases": ["图书馆"]},
+        {"id": "park", "name": "约翰逊公园", "aliases": ["公园"]},
+        {"id": "market", "name": "柳树市场", "aliases": ["市场"]},
+    ]}
+    for message, expected in [
+        ("Confirmed. Meet at the Library. No parking available.", {"move_library"}),
+        ("See you at Willow Market!", {"move_market"}),
+        ("三点在Park见。", {"move_park"}),
+        ("Marketing team please confirm parking.", set()),
+    ]:
+        notice["content"] = message
+        assert {key for key in kev._action_menu(req, {}, False) if key.startswith("move_")} == expected
+
+
 def test_no_call_for_empty_menu_and_no_planner_for_routine_turns(monkeypatch):
     requests = []
 
@@ -365,3 +386,25 @@ def test_closed_survey_batches_questions_for_each_resident_without_crossing_inbo
         await env.close()
 
     anyio.run(run)
+
+
+def test_damaged_kev_configuration_cannot_run_an_arbitrary_skill():
+    from agentsociety2.agent.brains import create_agent_brains
+
+    for config in ({"act_threshold": 2}, {"reconsider_after_s": -1}, {"timeout_s": 0}, {"server": "../other"}):
+        with pytest.raises(ValueError):
+            create_agent_brains(brain={"type": "kev", **config})
+    agent = _agent(brain="kev")
+    decision = agent._fallback_skill_decision(
+        mounted_skill_ids=["map.navigate"], observation={}, pending_interventions=[], reason="bad input"
+    )
+    assert not decision["selected_skill_id"] and decision["action_decision"]["id"] == "continue"
+
+
+def test_invalid_survey_answer_cannot_create_a_false_result(monkeypatch):
+    async def choose(*args, **kwargs):
+        return {"answers": {"q0": {"type": "choice", "choice": "opt7"}}}
+
+    monkeypatch.setattr(kev, "post_json", choose)
+    with pytest.raises(ValueError, match="survey"):
+        anyio.run(kev.KevBrain().answer_choices, _request(), [("出发吗", ["是", "否"])])

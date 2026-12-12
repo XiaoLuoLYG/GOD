@@ -866,6 +866,15 @@ Initialization example:
         pending_interventions: list[str],
         reason: str,
     ) -> dict[str, Any]:
+        if "resident_actions" in self._brain.capabilities:
+            return {
+                "selected_skill_id": "", "args": {}, "reason": reason,
+                "public_summary": "本轮决策失败，保留当前安排。",
+                "action_decision": {
+                    "id": "continue", "label": "保留当前安排", "route": "kev_error",
+                    "kev_requests": 0, "llm_requests": 0, "error": reason,
+                },
+            }
         observation_dict = observation if isinstance(observation, dict) else {}
         text = " ".join(
             [

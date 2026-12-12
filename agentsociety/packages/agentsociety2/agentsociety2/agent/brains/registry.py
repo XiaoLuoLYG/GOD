@@ -114,6 +114,9 @@ def _instantiate_brain(resolved: ResolvedBrain, *, host: Any, workspace: Path | 
             return brain_cls(host=host, config=config)
         return brain_cls(config=config)
     except Exception as exc:
+        # Substituting the generic skill fallback could execute an action without a Kev decision.
+        if resolved.name == "kev":
+            raise
         logger.warning("agent backend %s failed to load: %s", resolved.name, type(exc).__name__)
         return UnavailableBrain(resolved.name, f"agent backend {resolved.name} failed to load")
 
