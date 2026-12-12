@@ -19,11 +19,11 @@
       background: white; border: 1px solid #d8e3ec; border-radius: 12px; padding: 18px 20px; }
     .examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     label { margin-right: auto; }
-    button, input { color: inherit; font: inherit; border-radius: 6px; border: 1px solid #cfdeec; }
+    button, textarea { color: inherit; font: inherit; border-radius: 6px; border: 1px solid #cfdeec; }
     button { padding: 5px 10px; font-size: .88rem; background: white; cursor: pointer; }
     button:hover, button:focus-visible { color: #096a65; border-color: #0f7771; }
-    input { display: block; width: 100%; padding: 10px 12px; background: #f9fbfd; margin: 8px 0 5px; }
-    input:focus { outline: 2px solid #0f7771; outline-offset: 1px; }
+    textarea { display: block; resize: none; max-height: 180px; width: 100%; padding: 10px 12px; background: #f9fbfd; margin: 8px 0 5px; }
+    textarea:focus { outline: 2px solid #0f7771; outline-offset: 1px; }
     small { color: #4b6079; font-size: .84rem; display: block; }
     output { display: block; padding: 14px 18px; border-radius: 8px; background: #edf9f6; }
     strong { display: block; color: #096a65; font-size: 1.13rem; margin-bottom: 4px; }
@@ -45,7 +45,7 @@
     <section>
       <div>
         <div class="examples"><label for="notice"></label></div>
-        <input id="notice" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="hint">
+        <textarea id="notice" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="hint"></textarea>
         <small id="hint"></small>
       </div>
       <output for="notice" aria-live="polite" aria-atomic="true"><strong></strong><small></small></output>
@@ -102,7 +102,14 @@ let zh = (query.get("lang") || navigator.language).startsWith("zh")
 const say = (cn, en) => zh ? cn : en
 if (window.parent !== window) document.body.classList.add("embedded")
 
+function fitText() {
+  input.style.height = "auto"
+  input.style.height = (input.scrollHeight + 2) + "px"
+}
+window.addEventListener("resize", fitText)
+
 function show() {
+  fitText()
   const key = predict(input.value)
   const actions = {
     empty: say("给小林写一条短通知", "Write Lin a short notice"),
@@ -118,15 +125,16 @@ function show() {
   $("output strong").textContent = actions[key]
   $("output small").textContent = unclear
     ? say("小模型没把握。试试一条明确的通知，最多 120 字。", "Unsure. Try a clear, single notice of up to 120 characters.")
-    : say("浏览器估计 · 从 Kev 的判断中学习，未运行完整模拟。", "Browser estimate learned from Kev decisions. No live simulation.")
+    : say("本机估计 · 学自 Kev 的读书会决策。", "Local estimate learned from Kev book club decisions.")
 }
 
 function render() {
   document.documentElement.lang = zh ? "zh-CN" : "en"
-  document.title = "GOD · " + ($("#title").textContent = say("读书会 · 离线版", "Book club · Offline"))
+  $("#title").textContent = say("读书会 · 离线版", "Book club · Offline")
+  document.title = "GOD · " + $("#title").textContent
   $("#language").textContent = say("English", "中文")
   $("label").textContent = say("写给小林的通知", "Your notice to Lin")
-  $("#hint").textContent = say("可写图书馆、市场或公园。内容留在本机。", "Use library, market or park. Your text stays here.")
+  $("#hint").textContent = say("只写一个地点，可选图书馆、市场或公园。内容留在本机。", "Use one venue — library, market or park. Your text stays here.")
   const examples = zh ? [
     ["确认", "三点读书会确定在图书馆举行。"],
     ["取消", "今天市场的读书会取消了，请别来。"],

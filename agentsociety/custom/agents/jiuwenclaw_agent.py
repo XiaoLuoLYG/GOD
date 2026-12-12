@@ -986,7 +986,10 @@ Initialization example:
         speech = result.get("speech_effect")
         if isinstance(speech, dict):
             speech = dict(speech)
-            if self._contains_visible_english(speech.get("content")):
+            preserve = speech.get("type") == "direct_message" and getattr(
+                self._find_social_environment(), "preserve_direct_messages", False
+            )
+            if not preserve and self._contains_visible_english(speech.get("content")):
                 speech["content"] = "我会用中文同步当前处理。"
             result["speech_effect"] = speech
 

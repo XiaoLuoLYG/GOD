@@ -28,7 +28,8 @@ def _answer(key, options=None):
     }}
 
 
-def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path, monkeypatch):
+@pytest.mark.parametrize("notice", ["三点读书会已确定改在图书馆举行。", "Confirmed. Meet at the Library at 3pm."])
+def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path, monkeypatch, notice):
     requests = []
 
     async def choose(_url, _key, payload, timeout_s):
@@ -46,6 +47,7 @@ def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path,
 
     async def run():
         config = json.loads(SCENE.read_text())
+        config["agents"][1]["kwargs"]["profile"]["commitments"][0]["message"] = notice
         env = PixelTownSocialEnv(**config["env_modules"][0]["kwargs"])
         await env.init(START)
         host = SimpleNamespace(run_dir=tmp_path, env_modules=[env])
@@ -56,7 +58,9 @@ def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path,
         for agent in [reader, passerby, organizer, keeper, organizer]:
             await agent.step(60, START)
         # The direct message was committed by the environment before removing the task.
-        assert [m["content"] for m in (await env.observe_agent_with_inbox(3))["inbox_messages"]] == ["三点读书会已确定改在图书馆举行。"]
+        assert [m["content"] for m in (await env.observe_agent_with_inbox(3))["inbox_messages"]] == [notice]
+        assert keeper._brain.delivered["commitment_0"]["content"] == notice
+        assert [m["content"] for m in env._step_communications if m["sender_id"] == 2] == [notice]
         assert (await env.observe_agent_with_inbox(4))["inbox_messages"] == []
         assert organizer._brain.calls == {"kev": 2, "llm": 0}
         saved = await organizer.dump()
@@ -75,11 +79,25 @@ def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path,
         assert requests[0][0]["places_mentioned_to_me"] == []
         assert any("图书馆" in place for place in requests[-1][0]["places_mentioned_to_me"])
         assert any("图书馆" in task for task in requests[-1][0]["ready_commitments"])
-        assert any("图书馆" in task for task in requests[3][0]["ready_commitments"])
-        assert "三点读书会已确定改在图书馆举行。" not in json.dumps(requests[:2], ensure_ascii=False)
+        assert any(notice in task for task in requests[3][0]["ready_commitments"])
+        assert notice not in json.dumps(requests[:2], ensure_ascii=False)
         assert restored._last_activated_skills == set()
         for agent in [*agents, restored]:
             await agent.close()
+        await env.close()
+
+    anyio.run(run)
+
+
+def test_towns_keep_chinese_defaults_without_the_verbatim_notice_setting():
+    async def run():
+        kwargs = json.loads(SCENE.read_text())["env_modules"][0]["kwargs"]
+        kwargs.pop("preserve_direct_messages", None)
+        env = PixelTownSocialEnv(**kwargs)
+        await env.init(START)
+        result = await env.send_message(1, 3, "See you at the library")
+        assert result["content"] == "我会用中文继续处理。"
+        assert (await env.observe_agent_with_inbox(3))["inbox_messages"][0]["content"] == result["content"]
         await env.close()
 
     anyio.run(run)

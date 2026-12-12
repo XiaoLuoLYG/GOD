@@ -35,7 +35,8 @@
         },
         "map_id": "the_ville",
         "map_manifest_path": "custom/maps/the_ville/map.yaml",
-        "movement_min_steps_per_trip": 2
+        "movement_min_steps_per_trip": 2,
+        "preserve_direct_messages": true
       }
     }
   ],

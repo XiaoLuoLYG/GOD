@@ -15,6 +15,10 @@ on:
       - 'deploy/kev/**'
       - 'agentsociety/packages/agentsociety2/agentsociety2/agent/brains/kev.py'
       - 'agentsociety/packages/agentsociety2/agentsociety2/society/questionnaire.py'
+      - 'agentsociety/custom/agents/jiuwenclaw_agent.py'
+      - 'agentsociety/custom/envs/pixel_town_social_env.py'
+      - 'agentsociety/custom/skills/social.reply/**'
+      - 'docs/site/replays/kev/try.html'
       - 'agentsociety/quick_experiments/hypothesis_kev_reading_club/experiment_1/**'
       - '.github/workflows/kev-cpu.yml'
 
@@ -44,19 +48,8 @@ jobs:
           args=()
           if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then args+=(--suite); fi
           python3 deploy/kev/try.py "${args[@]}" --output "$RUNNER_TEMP/kev-decisions.json"
-      - name: Compare the browser filter to Kev on unseen notices
-        if: always() && github.event_name == 'push'
-        run: |
           .god/kev/god/bin/python deploy/kev/notices.py
-          python3 deploy/kev/try.py --label-notices
-          cp .god/kev/kev-model.json .god/kev/notice-scores.json "$RUNNER_TEMP/"
-      - uses: actions/upload-artifact@v7
-        if: always() && github.event_name == 'push'
-        with:
-          name: kev-notice-scores
-          path: |
-            ${{ runner.temp }}/kev-model.json
-            ${{ runner.temp }}/notice-scores.json
+          cp .god/kev/kev-model.json "$RUNNER_TEMP/kev-model.json"
       - name: Exercise the notebook cell against this checkout
         if: github.event_name == 'push'
         run: |
@@ -81,3 +74,51 @@ jobs:
           path: |
             ${{ runner.temp }}/kev-model.json
             ${{ runner.temp }}/kev-decisions.json
+
+  compose:
+    if: github.event_name == 'push' && github.ref_name != 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.15"
+          enable-cache: false
+      - name: Start the documented container on a loopback port and deliver one notice
+        shell: bash
+        env:
+          LITELLM_LOCAL_MODEL_COST_MAP: "true"
+          PYTHON_DOTENV_DISABLED: "1"
+          OTEL_SDK_DISABLED: "true"
+        run: |
+          set -eu
+          export GOD_KEV_KEY="$(openssl rand -hex 24)"
+          echo "::add-mask::$GOD_KEV_KEY"
+          export COMPOSE_FILE="$PWD/deploy/kev/compose.yaml"
+          docker compose up --build -d
+          trap 'docker compose down' EXIT
+          cd agentsociety
+          uv sync --no-dev --locked --python 3.11
+          for attempt in {1..105}; do
+            if curl -fs --max-time 5 -H "Authorization: Bearer $GOD_KEV_KEY" http://127.0.0.1:8009/v1/models > "$RUNNER_TEMP/compose-model.json"; then break; fi
+            sleep 4
+          done
+          if ! grep -q 'kev-0.8b@v1.0' "$RUNNER_TEMP/compose-model.json"; then docker compose logs --tail 50; exit 1; fi
+          .venv/bin/python quick_experiments/hypothesis_kev_reading_club/experiment_1/run.py --output "$RUNNER_TEMP/compose-run.json"
+          python3 - <<'PY'
+          import os, json, pathlib
+          data = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "compose-run.json").read_text())["custom"]
+          assert data["requests"]["llm"] == data["requests"]["errors"] == 0
+          assert len(data["delivered_messages"]) == 3
+          assert [t["to"] for t in data["started_trips"]] == ["library"]
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: kev-compose
+          path: |
+            ${{ runner.temp }}/compose-model.json
+            ${{ runner.temp }}/compose-run.json
