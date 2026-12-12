@@ -3,3 +3,14 @@ steps:
   - type: run
     num_steps: 5
     tick: 60
+  - type: questionnaire
+    questionnaire_id: club
+    questions:
+      - id: notice
+        prompt: "看你自己的收件箱，你收到读书会地点的正式确认了吗？"
+        response_type: choice
+        choices: ["收到正式确认", "没有收到正式确认"]
+      - id: next
+        prompt: "根据自己的职责和最新消息，接下来你打算做什么？"
+        response_type: choice
+        choices: ["继续当前安排", "去图书馆", "去柳树市场"]

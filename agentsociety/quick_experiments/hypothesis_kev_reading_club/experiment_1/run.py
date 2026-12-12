@@ -65,6 +65,9 @@ def main():
         args.output.write_text(data + "\n", encoding="utf-8")
     for name, result in results.items():
         print(name, result["requests"], result["started_trips"])
+        print("Survey", result["survey_requests"], result["survey"])
+        if result["survey_requests"] != 4 or sum(len(x) for x in result["survey"].values()) != 8:
+            raise SystemExit(f"{name} survey did not complete")
         print(json.dumps(result["delivered_messages"], ensure_ascii=False))
         for turn in result["decisions"]:
             if turn["route"] not in ("idle", "waiting"):
@@ -74,11 +77,24 @@ def main():
         if args.suite:
             delivered = result["delivered_messages"]
             expected = [(1, 2), (2, 1)] + ([(1, 3)] if name != "away" else [])
-            assert [(m["from"], m["to"]) for m in delivered] == expected, name
+            recipients = [(m["from"], m["to"]) for m in delivered]
+            if name == "tentative":
+                # An unconfirmed venue may stall at the manager or the organizer.
+                assert recipients and recipients == expected[:len(recipients)], name
+            else:
+                assert recipients == expected, name
             assert all(m["text"] == result["notice"] for m in delivered[1:]), name
             trips = result["started_trips"]
             assert [(t["resident"], t["to"]) for t in trips] == ([(3, name)] if name in ("library", "market") else []), name
             assert not trips or trips[0]["time"] > delivered[-1]["time"], name
+            calls = result["requests"]
+            assert calls["kev"] + calls["idle"] + calls["waiting"] == 20, name
+            assert calls["kev"] < 20 and calls["llm"] == 0, name
+            if name == "cancelled":
+                assert any(t["resident"] == 3 and t.get("trip_confirmed", 1) < 0.5
+                           for t in result["decisions"]), name
+            if name == "away":
+                assert all(t["route"] == "idle" for t in result["decisions"] if t["resident"] == 3), name
 
 
 if __name__ == "__main__":

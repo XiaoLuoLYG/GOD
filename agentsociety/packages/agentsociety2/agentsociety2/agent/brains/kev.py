@@ -182,7 +182,7 @@ def _action_menu(req: SkillChoiceRequest, delivered: dict, planner: bool) -> dic
 
 class KevBrain(AgentBrain):
     name = "kev"
-    capabilities = frozenset({"choose_skill", "resident_actions"})
+    capabilities = frozenset({"choose_skill", "resident_actions", "choice_survey"})
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         super().__init__(config)
@@ -229,6 +229,34 @@ class KevBrain(AgentBrain):
                                        if action.skill == "map.navigate" and action.evidence],
         }
 
+    def _connection(self) -> tuple[str, str, str]:
+        default = "http://127.0.0.1:8009/v1/systemone" if self.env_prefix == "GOD_KEV" else ""
+        url = os.getenv(self.env_prefix + "_URL", default).strip()
+        if not url:
+            raise ValueError(f"missing {self.env_prefix}_URL")
+        return url, os.getenv(self.env_prefix + "_KEY", ""), os.getenv(self.env_prefix + "_MODEL", "kev-latest")
+
+    async def answer_choices(self, req: SkillChoiceRequest, items: list[tuple[str, list[str]]]) -> list[str]:
+        """Score a choice-only survey in one request. Never send the world log or a different inbox."""
+        if not items or any(not 1 <= len(choices) <= 255 for _, choices in items):
+            raise ValueError("Kev needs 1 to 255 choices per question")
+        url, key, model = self._connection()
+        questions = {
+            f"q{i}": {"type": "choice", "instructions": prompt,
+                      "criteria": {f"opt{j}": label for j, label in enumerate(choices)}}
+            for i, (prompt, choices) in enumerate(items)
+        }
+        result = await post_json(url, key, {
+            "model": model, "state": self._state(req, {}), "questions": questions,
+        }, timeout_s=self.timeout_s)
+        output = []
+        for name, question in questions.items():
+            answer = result["answers"][name]
+            if answer.get("type") != "choice" or answer.get("choice") not in question["criteria"]:
+                raise ValueError(f"Invalid answer to Kev survey question {name}")
+            output.append(question["criteria"][answer["choice"]])
+        return output
+
     def _wait_key(self, req: SkillChoiceRequest, state: dict, options: dict) -> str:
         if not self.memory_enabled or not self.reconsider_after_s or req.pending_interventions:
             return ""
@@ -267,13 +295,9 @@ class KevBrain(AgentBrain):
                 return SkillDecision(public_summary=trace["label"], action_decision=trace,
                                      prompt=json.dumps({"route": trace["route"]}))
             self.waiting = {}
-            default_url = "http://127.0.0.1:8009/v1/systemone" if self.env_prefix == "GOD_KEV" else ""
-            url = os.getenv(self.env_prefix + "_URL", default_url).strip()
-            if not url:
-                raise ValueError(f"missing {self.env_prefix}_URL")
-            model = os.getenv(self.env_prefix + "_MODEL", "kev-latest")
+            url, api_key, model = self._connection()
             trace["kev_requests"] = 1
-            response = await post_json(url, os.getenv(self.env_prefix + "_KEY", ""), {
+            response = await post_json(url, api_key, {
                 "model": model, "state": state,
                 "questions": questions,
             }, timeout_s=self.timeout_s)

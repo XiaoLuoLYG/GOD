@@ -138,6 +138,9 @@ class AgentBrain:
     async def ask(self, req: AskRequest) -> str:
         raise NotImplementedError(f"{self.name} does not support Ask")
 
+    async def answer_choices(self, req: SkillChoiceRequest, items: list[tuple[str, list[str]]]) -> list[str]:
+        raise NotImplementedError(f"{self.name} does not support choice surveys")
+
     def record_action_result(self, decision: dict[str, Any], effects: list[dict[str, Any]], ok: bool) -> None:
         """Observe the outcome after GOD has applied a concrete action."""
 

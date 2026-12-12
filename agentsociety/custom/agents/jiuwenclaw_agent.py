@@ -448,6 +448,25 @@ Initialization example:
         self._recent_live_questions = self._recent_live_questions[-10:]
         return answer
 
+    @property
+    def supports_choice_survey(self) -> bool:
+        return "choice_survey" in self._ask_brain.capabilities
+
+    async def answer_choice_survey(self, items: list[tuple[str, list[str]]], *, t: datetime) -> list[str]:
+        observation = await self._observe_environment(include_inbox=True)
+        if not isinstance(observation, dict) or observation.get("observation_error"):
+            raise RuntimeError("Resident observation is unavailable")
+        request = SkillChoiceRequest(
+            tick=0, time=t, profile=_json_safe(self.get_profile()), observation=observation,
+            pending_interventions=list(self._pending_interventions), broadcast_result="", catalog=[],
+        )
+        answers = await self._ask_brain.answer_choices(request, items)
+        self._skill_runtime.append_tool_log({
+            "time": t.isoformat(), "tool": "choice_survey", "decision_backend": self._ask_brain.name,
+            "questions": len(items),
+        })
+        return answers
+
     async def answer_external_question(
         self,
         prompt: str,

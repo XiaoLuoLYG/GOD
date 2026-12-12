@@ -49,6 +49,7 @@ _disable_posthog_import()
 
 from agentsociety2.agent import AgentBase
 from agentsociety2.agent.brains import inject_experiment_backend, resolve_brain_spec
+from agentsociety2.agent.brains.config import resolve_ask_brain_spec
 from agentsociety2.env import CodeGenRouter, EnvBase
 from agentsociety2.registry import (
     get_registered_env_modules,
@@ -75,16 +76,22 @@ logger = get_logger()
 def _uses_direct_kev_actions(config: InitConfig, steps: StepsConfig) -> bool:
     if {module.module_type for module in config.env_modules} != {"PixelTownSocialEnv"}:
         return False
-    if not all(isinstance(step, RunStep) for step in steps.steps):
-        return False
-    return bool(config.agents) and all(
-        agent.agent_type == "JiuwenClawAgent"
-        and resolve_brain_spec(
+    for step in steps.steps:
+        if isinstance(step, QuestionnaireStep) and all(q.response_type == "choice" for q in step.questions):
+            continue
+        if not isinstance(step, RunStep):
+            return False
+    survey = any(isinstance(step, QuestionnaireStep) for step in steps.steps)
+    for agent in config.agents:
+        brain = resolve_brain_spec(
             brain=agent.kwargs.get("brain"),
             agent_backend=agent.kwargs.get("agent_backend", config.agent_backend),
-        ).name == "kev"
-        for agent in config.agents
-    )
+        )
+        if agent.agent_type != "JiuwenClawAgent" or brain.name != "kev" or brain.overrides.get("planner"):
+            return False
+        if survey and (resolve_ask_brain_spec(brain) or brain).name != "kev":
+            return False
+    return bool(config.agents)
 
 
 class ExperimentRunner:

@@ -220,3 +220,148 @@ def test_travel_commitment_uses_only_the_named_senders_latest_direct_notice():
     assert moves() == set()
     req.observation.update(target_location_id=None, location_id="market")
     assert moves() == set()
+
+
+def test_no_call_for_empty_menu_and_no_planner_for_routine_turns(monkeypatch):
+    requests = []
+
+    async def choose(url, key, payload, timeout_s):
+        requests.append(payload)
+        return _answer("continue", payload["questions"]["action"]["criteria"])
+
+    monkeypatch.setattr(kev, "post_json", choose)
+    brain = kev.KevBrain({"planner": "openai_compat"})
+    req = _request()
+    req.mounted_skill_ids = []
+    result = anyio.run(brain.choose_skill, req)
+    assert result.action_decision["route"] == "idle"
+    assert result.action_decision["kev_requests"] == result.action_decision["llm_requests"] == 0
+    assert not requests
+    req.mounted_skill_ids = ["memory.record"]
+    anyio.run(brain.choose_skill, req)
+    assert "plan" not in requests[0]["questions"]["action"]["criteria"]
+    req.pending_interventions = ["请另外规划"]
+    anyio.run(brain.choose_skill, req)
+    assert "plan" in requests[1]["questions"]["action"]["criteria"]
+
+
+def test_only_unchanged_waits_survive_resume_and_expire_on_simulation_time(monkeypatch):
+    calls = []
+
+    async def choose(url, key, payload, timeout_s):
+        calls.append(payload)
+        return _answer("continue", payload["questions"]["action"]["criteria"])
+
+    monkeypatch.setattr(kev, "post_json", choose)
+    req = _request()
+    brain = kev.KevBrain()
+
+    def turn(minutes):
+        req.time = START + timedelta(minutes=minutes)
+        return anyio.run(brain.choose_skill, req).action_decision["route"]
+
+    assert turn(0) == "kev"
+    saved = brain.dump()
+    brain = kev.KevBrain()
+    brain.load(saved)
+    assert turn(1) == turn(4) == "waiting"
+    assert len(calls) == 1
+    assert turn(5) == "kev"
+    req.observation["inbox_messages"] = [{"type": "direct", "sender_id": 8, "content": "更新"}]
+    assert turn(6) == "kev"
+    req.observation["nearby_agents"] = [{"agent_id": 7, "name": "新邻居"}]
+    assert turn(7) == "kev"
+    assert turn(8) == "waiting"
+    req.pending_interventions = ["改变任务"]
+    assert turn(9) == turn(10) == "kev"
+    assert len(calls) == 6
+    req.pending_interventions = []
+    assert turn(11) == turn(0) == "kev"
+    assert turn(1) == "waiting"
+    brain = kev.KevBrain({"reconsider_after_s": 0})
+    assert turn(1) == turn(2) == "kev"
+
+
+@pytest.mark.parametrize("probability,threshold,expected", [
+    (0.8, 0.5, "map.navigate"), (0.1, 0.5, ""), (0.8, 0.95, "")
+])
+def test_same_message_requires_both_travel_confirmation_and_individual_readiness(
+    monkeypatch, probability, threshold, expected
+):
+    sent = []
+
+    async def choose(url, key, payload, timeout_s):
+        sent.append(payload)
+        answer = _answer("move_library")
+        answer["answers"]["trip_confirmed"]["noul"] = probability
+        return answer
+
+    monkeypatch.setattr(kev, "post_json", choose)
+    req = _request()
+    req.profile = {"travel_notice_from": 1}
+    req.catalog = [{"name": "map.navigate"}]
+    req.mounted_skill_ids = ["map.navigate"]
+    req.observation = {"inbox_messages": [{"type": "direct", "sender_id": 1, "content": "图书馆见"}],
+                       "known_locations": [{"id": "library", "name": "图书馆"}]}
+    brain = kev.KevBrain({"act_threshold": threshold})
+    result = anyio.run(brain.choose_skill, req)
+    assert len(sent) == 1 and set(sent[0]["questions"]) == {"act_now", "action", "trip_confirmed"}
+    assert result.action_decision["trip_confirmed"] == probability
+    assert result.selected_skill_id == expected
+
+
+def test_observation_error_never_triggers_a_skill_or_a_request(monkeypatch):
+    async def impossible(*args, **kwargs):
+        pytest.fail("no model can decide without a valid observation")
+
+    monkeypatch.setattr(kev, "post_json", impossible)
+    req = _request()
+    req.observation = {"observation_error": "offline"}
+    result = anyio.run(kev.KevBrain().choose_skill, req)
+    assert result.action_decision["route"] == "kev_error"
+    assert result.action_decision["kev_requests"] == 0
+    assert not result.selected_skill_id
+
+
+def test_closed_survey_batches_questions_for_each_resident_without_crossing_inboxes(tmp_path, monkeypatch):
+    from agentsociety2.society.questionnaire import Questionnaire, QuestionnaireRunner
+
+    seen = []
+
+    async def choose(url, key, payload, timeout_s):
+        seen.append(payload)
+        assert set(payload["questions"]) == {"q0", "q1"}
+        return {"answers": {"q0": {"type": "choice", "choice": "opt1"},
+                            "q1": {"type": "choice", "choice": "opt0"}}}
+
+    monkeypatch.setattr(kev, "post_json", choose)
+    questions = Questionnaire(questionnaire_id="club", questions=[
+        {"id": "know", "prompt": "收到确认吗", "response_type": "choice", "choices": ["收到", "没收到"]},
+        {"id": "plan", "prompt": "去哪里", "response_type": "choice", "choices": ["等候", "出发"]},
+    ])
+
+    async def run():
+        cfg = json.loads(SCENE.read_text())
+        env = PixelTownSocialEnv(**cfg["env_modules"][0]["kwargs"])
+        await env.init(START)
+        host = SimpleNamespace(run_dir=tmp_path, env_modules=[env])
+        reader, guard = [_agent(**a["kwargs"], agent_backend={"type": "kev"}) for a in cfg["agents"][2:]]
+        for agent in (reader, guard):
+            await agent.init(host)
+        await env.send_message(1, 3, "蓝色书签")
+        before = await env.observe_agent_with_inbox(3)
+        result = await QuestionnaireRunner().run(questions, [reader, guard], t=START, step_count=0)
+        assert len(seen) == 2
+        assert {r.agent_id for r in result.responses} == {3, 4}
+        assert all([a.parsed_value for a in r.answers] == ["没收到", "等候"] for r in result.responses)
+        assert all(a.reason is None and a.parse_success for r in result.responses for a in r.answers)
+        private = {p["state"]["resident"]["name"]: p["state"] for p in seen}
+        assert "蓝色书签" in str(private["小林"]["inbox"])
+        assert "蓝色书签" not in str(private["小陈"])
+        assert await env.observe_agent_with_inbox(3) == before
+        assert not reader._brain.history and not reader._brain.delivered
+        await reader.close()
+        await guard.close()
+        await env.close()
+
+    anyio.run(run)
