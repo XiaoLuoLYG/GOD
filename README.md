@@ -1,10 +1,12 @@
 <h1 align="center">
-  <img src="docs/assets/logo_no_bg.png" alt="GOD logo" height="32" />
+  <img src="docs/site/assets/logo_no_bg.png" alt="GOD logo" height="32" />
   &nbsp;GOD · Govern · Observe · Direct
 </h1>
 
 <p align="center">
-  <img src="docs/assets/screenshots/00-hero.png" alt="GOD — Govern · Observe · Direct" width="100%" />
+  <a href="https://xiaoluolyg.github.io/GOD/replays/god-town/">
+    <img src="docs/site/assets/screenshots/00-hero.png" alt="Watch the GOD Town replay" width="100%" />
+  </a>
 </p>
 <p align="center">
   <a href="https://aclanthology.org/2026.emnlp-demos.71.pdf"><b>📄 Paper (PDF)</b></a> ·
@@ -12,8 +14,8 @@
   <a href="https://aclanthology.org/2026.emnlp-demos.71/">EMNLP 2026</a>
 </p>
 <p align="center">
-  <b>🌩️ Be like a god to a town of agents.</b><br/>
-  Pause time. Whisper to a soul. Bend the next step. Reset the world — all from a single click.
+  <b>Ten AI residents share a town. What will they do next?</b><br/>
+  Step through their day in a recorded replay. Run a live experiment to pause time, question a resident and see how they respond.
 </p>
 
 <p align="center">
@@ -23,7 +25,7 @@
 </p>
 
 <p align="center">
-  <a href="#-live-demo"><b>🌐 Live Demo</b></a> ·
+  <a href="#-browser-replay"><b>🌐 Browser Replay</b></a> ·
   <a href="#-quick-start"><b>🚀 Quick Start</b></a> ·
   <a href="#-updates">Updates</a> ·
   <a href="#%EF%B8%8F-roadmap">Roadmap</a> ·
@@ -102,7 +104,11 @@
 
 <p align="center"><sub>Live control room: PKU map, step controls, targeted ask, and resident roster in one view.</sub></p>
 
-## 🌐 Live Demo
+<a id="-live-demo"></a>
+
+## 🌐 Browser Replay
+
+Already have a checkout? Run `python3 scripts/preview.py` (`py scripts/preview.py` on Windows) from the repository root. Browse the recorded town and campus runs offline with Python 3.9+ alone. Press Ctrl+C to stop.
 
 Browse everything in your browser on the [**public site**](https://xiaoluolyg.github.io/GOD/): curated replays, map packs, agent packs, and downloadable experiments. No install or API key needed.
 
@@ -282,7 +288,7 @@ A late-spring Tuesday morning at 8:20. Sunny, 18°C, light breeze. A 200-person 
 ➡️ See [`hypothesis_god_town/experiment_1/`](agentsociety/quick_experiments/hypothesis_god_town/experiment_1/README.md) for the full breakdown of locations, profiles, and interactions.
 
 <p align="center">
-  <img src="docs/assets/screenshots/map-the-ville.png" alt="The Ville map" width="94%" />
+  <img src="docs/site/assets/screenshots/map-the-ville.png" alt="The Ville map" width="94%" />
 </p>
 
 <p align="center"><sub>The Ville: all 10 residents going about a typical day across home, school, library, cafe, park, market, pharmacy, pub, and dorm.</sub></p>
@@ -334,7 +340,7 @@ A campus public-situation experiment on a stylized PKU map. Daily routines begin
 ➡️ See [`hypothesis_pku_trump_visit/experiment_1/`](agentsociety/quick_experiments/hypothesis_pku_trump_visit/experiment_1/README.md) for the full scenario, cast, operator notes, and replay data.
 
 <p align="center">
-  <img src="docs/assets/screenshots/map-pku.png" alt="PKU campus map" width="94%" />
+  <img src="docs/site/assets/screenshots/map-pku.png" alt="PKU campus map" width="94%" />
 </p>
 
 <p align="center"><sub>PKU campus map: gates, classrooms, library, Weiming Lake, Boya Pagoda, dining hall, dorm, and Centennial Hall, with named residents and the Trump-visit cast.</sub></p>

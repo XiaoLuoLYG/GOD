@@ -33,6 +33,8 @@ cd GOD
 会自动装好 Python 和 Node 依赖，启动完整栈，创建 live session，先跑完第 1 步，
 让控制台打开时就是已初始化的小镇。改完代码刷新即可。
 
+改公开站时，在仓库根目录运行 `python3 scripts/preview.py`。发布前用 `python3 scripts/preview.py --build _site` 生成到新目录，再用 `node scripts/validate-public-site.mjs _site` 核对全部回放帧和地图。构建会复用内置地图素材。更新地图时请核对对应的录制画面，再更新脚本中的摘要值。
+
 常用命令：
 
 ```bash

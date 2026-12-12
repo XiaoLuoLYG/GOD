@@ -6,6 +6,12 @@ The shortest path from a clean machine to the setup wizard and then a live GOD c
 
 ---
 
+## Watch a recording first
+
+Open [GOD Town](https://xiaoluolyg.github.io/GOD/replays/god-town/) or [the campus experiment](https://xiaoluolyg.github.io/GOD/replays/pku-public-situation/) without an account or API key. With a checkout, run `python3 scripts/preview.py` (`py scripts/preview.py` on Windows) in the repository root. Offline playback needs only Python 3.9+. Press Ctrl+C to stop.
+
+To question residents or change what happens next, follow the live setup below.
+
 ## 1. Prerequisites
 
 You will need:

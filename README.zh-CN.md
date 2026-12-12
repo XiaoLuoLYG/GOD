@@ -1,10 +1,12 @@
 <h1 align="center">
-  <img src="docs/assets/logo_no_bg.png" alt="GOD logo" height="32" />
+  <img src="docs/site/assets/logo_no_bg.png" alt="GOD logo" height="32" />
   &nbsp;GOD · Govern · Observe · Direct
 </h1>
 
 <p align="center">
-  <img src="docs/assets/screenshots/00-hero.png" alt="GOD — Govern · Observe · Direct" width="100%" />
+  <a href="https://xiaoluolyg.github.io/GOD/replays/god-town/?lang=zh">
+    <img src="docs/site/assets/screenshots/00-hero.png" alt="点击回放 GOD 小镇的一天" width="100%" />
+  </a>
 </p>
 <p align="center">
   <a href="https://aclanthology.org/2026.emnlp-demos.71.pdf"><b>📄 论文（PDF）</b></a> ·
@@ -12,12 +14,12 @@
   <a href="https://aclanthology.org/2026.emnlp-demos.71/">EMNLP 2026</a>
 </p>
 <p align="center">
-  <b>🌩️ 像上帝一样，俯瞰一座由 Agent 组成的小镇。</b><br/>
-  暂停时间。操控环境。对某个灵魂发问。一键重置 —— 全部在一个屏幕里完成。
+  <b>十位 AI 居民住在同一座小镇。下一步，他们会做什么？</b><br/>
+  回放里可以逐步查看居民的行动。启动实时实验后，你可以暂停时间、向居民提问，再看他们如何回应。
 </p>
 
 <p align="center">
-  <a href="https://xiaoluolyg.github.io/GOD/replays/god-town/"><b>▶ 浏览器回放</b></a>
+  <a href="https://xiaoluolyg.github.io/GOD/replays/god-town/?lang=zh"><b>▶ 浏览器回放</b></a>
   &nbsp;·&nbsp; 无需安装、无需 API key &nbsp;·&nbsp;
   <a href="#-快速开始"><b>本地运行</b></a>
 </p>
@@ -102,6 +104,8 @@
 <p align="center"><sub>实时控制台：PKU 地图、step 控制、定向提问、居民列表全在一个界面里。</sub></p>
 
 ## 🌐 浏览器回放
+
+已经下载仓库？在根目录执行 `python3 scripts/preview.py`（Windows 用 `py scripts/preview.py`），就能离线回放小镇和校园实验。只需要 Python 3.9 以上，无需装包或配置模型。按 Ctrl+C 退出。
 
 打开 [**公开站**](https://xiaoluolyg.github.io/GOD/zh/) 在浏览器里逛一圈：精选回放、地图包、Agent 包和可下载实验。无需安装，也不用 API key。
 
@@ -281,7 +285,7 @@ GOD 现在内置两个默认实验，并且和你自己发布的实验使用同�
 ➡️ 完整的地点 / 居民 / 交互拆解见 [`hypothesis_god_town/experiment_1/`](agentsociety/quick_experiments/hypothesis_god_town/experiment_1/README.md)。
 
 <p align="center">
-  <img src="docs/assets/screenshots/map-the-ville.png" alt="The Ville 地图" width="94%" />
+  <img src="docs/site/assets/screenshots/map-the-ville.png" alt="The Ville 地图" width="94%" />
 </p>
 
 <p align="center"><sub>The Ville 地图：10 位居民在家、学校、图书馆、咖啡馆、公园、市场、药房、酒馆、宿舍之间度过普通一天。</sub></p>
@@ -333,7 +337,7 @@ GOD 现在内置两个默认实验，并且和你自己发布的实验使用同�
 ➡️ 完整场景、角色、操作脚本和 replay 数据见 [`hypothesis_pku_trump_visit/experiment_1/`](agentsociety/quick_experiments/hypothesis_pku_trump_visit/experiment_1/README.md)。
 
 <p align="center">
-  <img src="docs/assets/screenshots/map-pku.png" alt="PKU 校园地图" width="94%" />
+  <img src="docs/site/assets/screenshots/map-pku.png" alt="PKU 校园地图" width="94%" />
 </p>
 
 <p align="center"><sub>PKU 校园地图：校门、教学楼、图书馆、未名湖、博雅塔、食堂、宿舍、百周年纪念讲堂，以及 PKU Trump Visit 的角色阵容。</sub></p>

@@ -6,6 +6,13 @@
 .god/
 .live/
 
+# The public site reuses the built-in maps at build time.
+/_site/
+docs/site/public-data/replays/god-town/map/assets/tileset-*.png
+docs/site/public-data/replays/pku-public-situation/map/assets/tileset-*.png
+docs/site/public-data/replays/pku-public-situation/map/preview.png
+docs/site/public-data/map-packs/pku/preview.png
+
 # Public site download assets are published to GitHub Releases, not Git.
 docs/site/public-data/**/*.zip
 docs/site/public-data/**/downloads/

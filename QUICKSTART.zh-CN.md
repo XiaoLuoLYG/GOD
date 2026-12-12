@@ -6,6 +6,12 @@
 
 ---
 
+## 先看回放
+
+[观看小镇](https://xiaoluolyg.github.io/GOD/replays/god-town/?lang=zh)或[校园实验](https://xiaoluolyg.github.io/GOD/replays/pku-public-situation/?lang=zh)，无需账号或 API 密钥。已经下载仓库的话，在根目录运行 `python3 scripts/preview.py`（Windows 用 `py scripts/preview.py`）。离线回放只用 Python 3.9 以上，按 Ctrl+C 退出。
+
+如果想向居民提问、改变下一步行动，请按下面的步骤启动实时实验。
+
 ## 1. 前置依赖
 
 需要安装：
