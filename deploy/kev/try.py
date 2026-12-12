@@ -42,9 +42,13 @@ def prepare():
 
 def run():
     # Validate inputs and handle --help before installing anything.
-    sys.path.insert(0, str(SCENE))
-    from run import parse_args
-    parse_args()
+    if sys.argv[1:] == ["--label-notices"]:
+        task = [str(Path(__file__).with_name("notices.py"))]
+    else:
+        sys.path.insert(0, str(SCENE))
+        from run import parse_args
+        parse_args()
+        task = [str(SCENE / "run.py"), *sys.argv[1:]]
     python = prepare()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -71,7 +75,7 @@ def run():
             raise RuntimeError("Unexpected model or device")
         (WORK / "kev-model.json").write_text(json.dumps(models), encoding="utf-8")
         print(f"Running {CHECKPOINT} in GOD", flush=True)
-        subprocess.run([str(WORK / "god/bin/python"), str(SCENE / "run.py"), *sys.argv[1:]],
+        subprocess.run([str(WORK / "god/bin/python"), *task],
                        env={**os.environ, "GOD_KEV_URL": base + "/systemone", "GOD_KEV_KEY": key}, check=True)
     finally:
         if process.poll() is None:
