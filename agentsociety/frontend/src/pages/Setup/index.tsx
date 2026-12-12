@@ -1047,7 +1047,7 @@ export default function SetupPage() {
             },
         };
         const next = cloneDraft(draft);
-        next.init_config.agents = editingAgentId === null
+        next.init_config.agents = editingAgentId === null || meta?.duplicate
             ? [...next.init_config.agents, agent]
             : next.init_config.agents.map((item) => item.agent_id === editingAgentId ? agent : item);
         const env = getEnvModule(next);

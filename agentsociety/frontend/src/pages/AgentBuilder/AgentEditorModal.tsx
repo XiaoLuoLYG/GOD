@@ -35,7 +35,9 @@ import { fetchCustom, resolveAppUrl } from '../../components/fetch';
 import PackageImportModal from '../../components/PackageImportModal';
 import { localizeMapDisplayName, localizeMapLocationName } from '../../utils/runtimeLocalization';
 import {
+    copyResident,
     jsonStringify,
+    nameTaken,
     parseJsonObject,
     type AgentClassInfo,
     type AgentFormValues,
@@ -55,6 +57,7 @@ export type AgentStudioLocation = {
 
 export type AgentEditorSaveMeta = {
     initial_location?: string;
+    duplicate?: boolean;
 };
 
 type AgentEditorModalProps = {
@@ -334,6 +337,10 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     const { t, i18n } = useTranslation();
     const copy = (key: string, values?: Record<string, unknown>) => t(`agentBuilder.studio.${key}`, values) as string;
     const [currentStep, setCurrentStep] = useState(0);
+    const [duplicating, setDuplicating] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [confirmDiscard, setConfirmDiscard] = useState(false);
+    const [original, setOriginal] = useState<AgentFormValues & { prompt: string; mbti: string; location: string }>();
     const [agentId, setAgentId] = useState(1);
     const [agentType, setAgentType] = useState('JiuwenClawAgent');
     const [name, setName] = useState('');
@@ -352,6 +359,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     const [kwargsJsonText, setKwargsJsonText] = useState('{}');
     const [customEditingGroup, setCustomEditingGroup] = useState<string | null>(null);
     const [customText, setCustomText] = useState('');
+    const generationScope = React.useRef<AbortController | null>(null);
     const [generating, setGenerating] = useState(false);
     const [characterGenerating, setCharacterGenerating] = useState(false);
     const [generationRound, setGenerationRound] = useState(0);
@@ -362,6 +370,27 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     const [agentPacksLoading, setAgentPacksLoading] = useState(false);
     const [selectedPackAgent, setSelectedPackAgent] = useState<string>();
     const [agentPackZipImportOpen, setAgentPackZipImportOpen] = useState(false);
+
+    const dirty = open && original && Boolean(
+        duplicating || agentId !== original.agent_id || name !== original.name || agentType !== original.agent_type ||
+        sourcePrompt !== original.prompt || mbti !== original.mbti || initialLocationValue !== original.location ||
+        profileJsonText !== original.profile_json || kwargsJsonText !== original.kwargs_json || photoFile ||
+        (customEditingGroup && customText.trim())
+    );
+    useEffect(() => {
+        if (!dirty) return;
+        const warnOnExit = (event: BeforeUnloadEvent) => {
+            event.preventDefault();
+            event.returnValue = true;
+        };
+        window.addEventListener('beforeunload', warnOnExit);
+        return () => window.removeEventListener('beforeunload', warnOnExit);
+    }, [dirty]);
+    const requestClose = () => {
+        if (saving) return;
+        if (dirty) setConfirmDiscard(true);
+        else onCancel();
+    };
 
     const profileForView = useMemo(() => safeParseObject(profileJsonText, {}), [profileJsonText]);
     const appearanceForView = asRecord(profileForView.appearance);
@@ -732,9 +761,12 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         nextCustom = customChoices,
         rerollGroupId?: string,
     ) => {
+        const signal = generationScope.current?.signal;
+        if (!signal || signal.aborted) return;
         setGenerating(true);
         try {
             const response = await fetchCustom('/api/v1/god/setup/agent-studio/generate', {
+                signal,
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -759,6 +791,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                 throw new Error(await response.text());
             }
             const payload = await response.json() as StudioGenerateResponse;
+            if (signal.aborted) return;
             const generatedGroups = payload.groups || [];
             const rerolledGroup = rerollGroupId ? generatedGroups.find((group) => group.id === rerollGroupId) : undefined;
             const rerolledDefault = rerolledGroup?.options?.[0]
@@ -794,10 +827,10 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                 setCharacterAsset(payload.character_asset);
             }
             const generatedName = String(payload.profile_patch?.name || '').trim();
-            const shouldAdoptName = !editingAgentId || !name || /^Agent[_\s]\d+$|^Jiuwen Agent \d+$/i.test(name);
+            const shouldAdoptName = !name || /^Agent[_\s]\d+$|^Jiuwen Agent \d+$/i.test(name);
             const nextName = shouldAdoptName && generatedName ? generatedName : name;
             if (nextName !== name) {
-                setName(nextName);
+                setName(current => current === name ? nextName : current);
             }
             const semanticScope = rerollGroupId ? new Set(semanticGroupsForChoice(rerollGroupId)) : 'all';
             const nextPatch = rerollGroupId
@@ -820,14 +853,20 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             );
             message.success(copy('generated'));
         } catch (error) {
-            message.error(copy('generateFailed', { error: error instanceof Error ? error.message : String(error) }));
+            if (!signal.aborted) message.error(copy('generateFailed', { error: error instanceof Error ? error.message : String(error) }));
         } finally {
-            setGenerating(false);
+            if (!signal.aborted) setGenerating(false);
         }
     };
 
     useEffect(() => {
         if (!open) return;
+        // Responses from a closed editor must never update a different resident.
+        const scope = new AbortController();
+        generationScope.current = scope;
+        setGenerating(false);
+        setCharacterGenerating(false);
+        setGenerationRound(0);
         const values = initialValues || form.getFieldsValue(true);
         const profile = safeParseObject(values.profile_json || '{}', {});
         const kwargs = safeParseObject(values.kwargs_json || '{}', {});
@@ -841,13 +880,28 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             }
             : buildStudioDraft(profile, studio, initialLocation);
         const nextCharacterAsset = assetFromProfile(profile);
-        const nextName = String(values.name || profile.name || `Agent ${values.agent_id || 1}`);
+        const nextName = String(values.name || profile.name || `Agent ${values.agent_id ?? 1}`);
+        const initial = {
+            agent_id: Number(values.agent_id ?? minAgentId ?? 1),
+            agent_type: String(values.agent_type || 'JiuwenClawAgent'),
+            name: nextName,
+            prompt: String(asRecord(studio.source).prompt || ''),
+            mbti: String(profile.mbti || asRecord(studio.source).mbti || ''),
+            location: draft.selected.initial_location,
+            profile_json: jsonStringify(profile),
+            kwargs_json: jsonStringify(kwargs),
+        };
+        setOriginal(initial);
+        setDuplicating(false);
+        setConfirmDiscard(false);
+        setCustomEditingGroup(null);
+        setCustomText('');
         setCurrentStep(0);
-        setAgentId(Number(values.agent_id || minAgentId || 1));
-        setAgentType(String(values.agent_type || 'JiuwenClawAgent'));
-        setName(nextName);
-        setSourcePrompt(String(asRecord(studio.source).prompt || ''));
-        setMbti(String(profile.mbti || asRecord(studio.source).mbti || ''));
+        setAgentId(initial.agent_id);
+        setAgentType(initial.agent_type);
+        setName(initial.name);
+        setSourcePrompt(initial.prompt);
+        setMbti(initial.mbti);
         setPhotoName(String(asRecord(studio.source).photo_name || asRecord(profile.appearance).photo_reference || ''));
         setPhotoFile(null);
         setPhotoPreviewUrl('');
@@ -857,11 +911,12 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         setCustomChoices(draft.custom);
         setGroups(draft.groups);
         setInitialLocationValue(draft.selected.initial_location);
-        setProfileJsonText(jsonStringify(profile));
-        setKwargsJsonText(jsonStringify(kwargs));
+        setProfileJsonText(initial.profile_json);
+        setKwargsJsonText(initial.kwargs_json);
         setWarnings([]);
         setTouchedSemanticGroups(new Set());
         setAutoGeneratePending(isNewAgent && !draft.groups.length);
+        return () => scope.abort();
         // Values are intentionally loaded when the modal opens.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, editingAgentId, initialValues]);
@@ -902,6 +957,8 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             message.warning(copy('spritePhotoRequired'));
             return;
         }
+        const signal = generationScope.current?.signal;
+        if (!signal || signal.aborted) return;
         setCharacterGenerating(true);
         try {
             const data = new FormData();
@@ -917,6 +974,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             data.append('image_model', imageConfig.image_model);
             data.append('image_provider', imageConfig.image_provider);
             const response = await fetchCustom('/api/v1/god/setup/agent-studio/character', {
+                signal,
                 method: 'POST',
                 body: data,
             });
@@ -924,15 +982,16 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                 throw new Error(await response.text());
             }
             const nextAsset = await response.json() as CharacterAsset;
+            if (signal.aborted) return;
             setCharacterAsset(nextAsset);
             const nextPatch = patchFromSelections(selectedChoices, customChoices, groups, nextAsset, photoFile.name);
             applyProfilePatch(nextPatch, selectedChoices, customChoices, nextAsset, photoFile.name);
             setImageConfig((current) => ({ ...current, image_api_key: '' }));
             message.success(copy('characterGenerated'));
         } catch (error) {
-            message.error(copy('characterFailed', { error: error instanceof Error ? error.message : String(error) }));
+            if (!signal.aborted) message.error(copy('characterFailed', { error: error instanceof Error ? error.message : String(error) }));
         } finally {
-            setCharacterGenerating(false);
+            if (!signal.aborted) setCharacterGenerating(false);
         }
     };
 
@@ -1089,7 +1148,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             customChoices,
             characterAsset,
             photoName,
-            name,
+            name.trim(),
         );
         const extraKwargs = parseJsonObject(kwargsJsonText, 'kwargs_json');
         return {
@@ -1098,7 +1157,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             kwargs: {
                 ...extraKwargs,
                 id: Number(agentId),
-                name,
+                name: name.trim(),
                 profile,
             },
         } as AgentRecord;
@@ -1159,13 +1218,40 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         }
     };
 
-    const submitAgent = async () => {
+    const duplicate = () => {
         try {
             const agent = buildCurrentAgent();
             if (!agent) return;
-            await onSave(agent, { initial_location: initialLocationValue });
+            const next = copyResident(agent, existingAgents, copy('copyName', { name: name.trim() }));
+            const { name: nextName, profile, id, ...extra } = next.kwargs;
+            setDuplicating(true);
+            setAgentId(id);
+            setName(nextName);
+            setProfileJsonText(jsonStringify(profile));
+            setKwargsJsonText(jsonStringify(extra));
+            setCurrentStep(0);
+        } catch {
+            message.error(t('agentBuilder.editor.invalidForm'));
+        }
+    };
+
+    const except = duplicating ? undefined : editingAgentId ?? undefined;
+    const validateName = editingAgentId === null || duplicating || name !== original?.name;
+    const invalidName = !name.trim() || (validateName && nameTaken(existingAgents, name, except));
+    const invalidId = !Number.isSafeInteger(agentId) || agentId < minAgentId ||
+        existingAgents.some(agent => agent.agent_id === agentId && agent.agent_id !== except);
+
+    const submitAgent = async () => {
+        if (saving || invalidName || invalidId) return;
+        try {
+            const agent = buildCurrentAgent();
+            if (!agent) return;
+            setSaving(true);
+            await onSave(agent, { initial_location: initialLocationValue, duplicate: duplicating });
         } catch (error) {
             message.error(error instanceof Error ? error.message : t('agentBuilder.editor.invalidForm'));
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -1219,12 +1305,14 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         <div className="agent-studio-grid">
             <div className="agent-studio-main">
                 <div className="agent-studio-field-row">
-                    <Form.Item label={t('agentBuilder.fields.agentId')} required>
+                    <Form.Item label={t('agentBuilder.fields.agentId')} required
+                        validateStatus={invalidId ? 'error' : undefined}
+                        help={invalidId ? copy('chooseId', { min: minAgentId }) : undefined}>
                         <InputNumber
                             min={minAgentId}
                             value={agentId}
                             onChange={(value) => {
-                                setAgentId(Number(value || minAgentId || 1));
+                                setAgentId(Number(value ?? minAgentId ?? 1));
                                 if (photoFile) setCharacterAsset(null);
                             }}
                             style={{ width: '100%' }}
@@ -1245,7 +1333,9 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                             <Input value={agentType} onChange={(event) => setAgentType(event.target.value)} />
                         )}
                     </Form.Item>
-                    <Form.Item label={t('agentBuilder.fields.name')} required>
+                    <Form.Item label={t('agentBuilder.fields.name')} required
+                        validateStatus={invalidName ? 'error' : undefined}
+                        help={invalidName ? copy('chooseName') : undefined}>
                         <Input
                             value={name}
                             onChange={(event) => {
@@ -1462,8 +1552,34 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         </>
     );
 
+    const renderChanges = () => {
+        if (!original || editingAgentId === null || !dirty) return null;
+        const before = safeParseObject(original.profile_json, {});
+        const skills = (text: string) => safeParseObject(text, {}).skill_ids;
+        const sprite = (profile: Record<string, any>) => profile.appearance?.character_sprite;
+        const display = (value: unknown) => shortText(typeof value === 'object' ? JSON.stringify(value) : value, 100) || '—';
+        const rows = [
+            ['changedIdentity', `#${original.agent_id} ${original.name}`, `#${agentId} ${name}`],
+            ['changedRole', before.role, profileForView.role],
+            ['changedLocation', labelForChoice(groupById.get('initial_location'), original.location), selectedLocationLabel],
+            ['changedSprite', sprite(before), characterAsset?.sprite_name || sprite(profileForView)],
+            ['changedSkills', skills(original.kwargs_json), skills(kwargsJsonText)],
+            ['changedPersona', before.persona, profileForView.persona],
+            ['changedRoutine', before.daily_routine, profileForView.daily_routine],
+        ].filter(([, from, to]) => JSON.stringify(from) !== JSON.stringify(to));
+        if (!rows.length) return null;
+        return (
+            <Alert type="info" message={copy('changes')} description={rows.map(([key, from, to]) => (
+                <div key={key} style={{ overflowWrap: 'anywhere' }}>
+                    <Text strong>{copy(key)}</Text> {display(from)} → {display(to)}
+                </div>
+            ))} />
+        );
+    };
+
     const renderReviewStep = () => (
         <div className="agent-studio-review">
+            {renderChanges()}
             <div className="agent-studio-review-grid">
                 {renderCharacterPreview()}
                 <div className="agent-studio-review-summary">
@@ -1518,31 +1634,47 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         : currentStep === stepKeys.length - 1
             ? renderReviewStep()
             : renderChoiceStep();
-    const saveDisabled = Boolean(photoFile && !characterAsset) || characterGenerating;
+    const saveDisabled = Boolean(photoFile && !characterAsset) || characterGenerating || generating;
 
     return (
         <>
         <Modal
-            title={editingAgentId === null ? t('agentBuilder.editor.addTitle') : t('agentBuilder.editor.editTitle')}
+            title={editingAgentId === null || duplicating ? t('agentBuilder.editor.addTitle') : t('agentBuilder.editor.editTitle')}
             open={open}
-            onCancel={onCancel}
+            onCancel={requestClose}
+            keyboard={!confirmDiscard}
             width={width}
             destroyOnHidden
             forceRender
             footer={[
-                <Button key="cancel" onClick={onCancel}>{t('agentBuilder.actions.cancel')}</Button>,
-                <Button key="back" disabled={currentStep === 0} onClick={() => setCurrentStep((value) => Math.max(0, value - 1))}>{copy('back')}</Button>,
+                <Button key="cancel" disabled={saving} onClick={requestClose}>{t('agentBuilder.actions.cancel')}</Button>,
+                editingAgentId !== null && agentType === 'JiuwenClawAgent' && !duplicating && (
+                    <Button key="duplicate" disabled={saveDisabled || saving} onClick={duplicate}>{copy('duplicate')}</Button>
+                ),
+                <Button key="back" disabled={saving || currentStep === 0} onClick={() => setCurrentStep((value) => Math.max(0, value - 1))}>{copy('back')}</Button>,
                 currentStep < stepKeys.length - 1 ? (
-                    <Button key="next" type="primary" onClick={() => setCurrentStep((value) => Math.min(stepKeys.length - 1, value + 1))}>{copy('next')}</Button>
+                    <Button key="next" type="primary" disabled={invalidName || invalidId} onClick={() => setCurrentStep((value) => Math.min(stepKeys.length - 1, value + 1))}>{copy('next')}</Button>
                 ) : (
-                    <Button key="save" type="primary" disabled={saveDisabled} onClick={submitAgent}>{copy('saveAgent')}</Button>
+                    <Button key="save" type="primary" loading={saving} disabled={saveDisabled || invalidName || invalidId} onClick={submitAgent}>{copy('saveAgent')}</Button>
                 ),
             ]}
         >
             <div className="agent-studio">
+                {duplicating && <Alert type="info" showIcon message={copy('copyHint', { name: original?.name, id: agentId })} />}
                 <Steps className="agent-studio-steps" current={currentStep} items={stepItems} size="small" />
                 {content}
             </div>
+        </Modal>
+        <Modal
+            open={open && confirmDiscard}
+            title={copy('discardTitle')}
+            okText={copy('discard')}
+            okButtonProps={{ danger: true }}
+            cancelText={copy('keepEditing')}
+            onCancel={() => setConfirmDiscard(false)}
+            onOk={() => { setConfirmDiscard(false); onCancel(); }}
+        >
+            {copy('discardBody')}
         </Modal>
         <PackageImportModal
             open={agentPackZipImportOpen}
