@@ -12,13 +12,15 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="JSON with event, residents and options. Only option 1 needs attendance.")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--page", type=Path, help="Also write a stand-alone schedule as an HTML file")
     args = parser.parse_args(argv)
     try:
         data = json.loads(args.input.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    if args.input.resolve() == args.output.resolve():
-        parser.error("Use a different file for the output.")
+    paths = [p.resolve() for p in (args.input, args.output, args.page) if p]
+    if len(set(paths)) != len(paths):
+        parser.error("Use different files for input and outputs.")
 
     def valid(x):
         return isinstance(x, str) and bool(x.strip()) and len(x) <= 300
@@ -32,7 +34,7 @@ def parse_args(argv):
         data[key] = [x.strip() for x in items]
         if len(set(data[key])) != len(items):
             parser.error(f"Duplicate {key}.")
-    return data, args.output
+    return data, args.output, args.page
 
 
 async def compare(data):
@@ -59,7 +61,19 @@ async def compare(data):
     return {"event": data["event"], "residents": data["residents"], "options": data["options"], "answers": rows}
 
 
+def save_page(report, path):
+    # Reuse the public, self-contained schedule. No profile is sent to the public site.
+    template = Path(__file__).resolve().parents[2] / "docs/site/replays/kev/meet.html"
+    marker = '<script id="case" type="application/json">'
+    before, rest = template.read_text(encoding="utf-8").split(marker, 1)
+    _, after = rest.split("</script>", 1)
+    payload = json.dumps(report, ensure_ascii=False).replace("<", r"\u003c")
+    path.write_text(before + marker + payload + "</script>" + after, encoding="utf-8")
+
+
 if __name__ == "__main__":
-    inputs, destination = parse_args(sys.argv[1:])
+    inputs, destination, page = parse_args(sys.argv[1:])
     report = asyncio.run(compare(inputs))
     destination.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if page:
+        save_page(report, page)

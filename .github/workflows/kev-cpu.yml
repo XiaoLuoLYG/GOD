@@ -66,6 +66,9 @@ jobs:
               for busy, pair in enumerate(row):
                   assert len(pair) == 2 and all(busy <= i < len(trial["options"]) for i in pair)
           print("Selections:", trial["answers"])
+          export = Path("GOD-Kev-Meet.html").read_text(encoding="utf-8")
+          payload = export.split('<script id="case" type="application/json">')[1].split("</script>")[0]
+          assert json.loads(payload) == trial
           PY
           cp .god/kev/kev-model.json "$RUNNER_TEMP/notebook/"
       - uses: actions/upload-artifact@v7
@@ -75,3 +78,4 @@ jobs:
           path: |
             ${{ runner.temp }}/notebook/kev-model.json
             ${{ runner.temp }}/notebook/kev-choices.json
+            ${{ runner.temp }}/notebook/GOD-Kev-Meet.html
