@@ -5,6 +5,19 @@ import { syncResidents } from '../src/pages/PixelReplay/residentSync.ts';
 import { repairGroups } from '../src/pages/MapStudio/validation.ts';
 import { copyResident, nameTaken } from '../src/pages/AgentBuilder/agentEditor.ts';
 
+test('retry temporary replay reads while surfacing missing maps, access errors and malformed assets immediately', () => {
+    for (const status of [408, 429, 500, 502, 503, 504]) {
+        assert.equal(retryReplayRead(new Error(`${status} Service unavailable: temporary`)), true);
+    }
+    assert.equal(retryReplayRead(new TypeError('Failed to fetch')), true);
+    assert.equal(retryReplayRead(new Error('404 Not Found: {"detail":"Database not found: replay.db"}')), true);
+    for (const status of [400, 401, 403, 404, 422]) {
+        assert.equal(retryReplayRead(new Error(`${status} Not Found: {"detail":"Map package not found"}`)), false);
+    }
+    assert.equal(retryReplayRead(new Error('Missing Collisions layer')), false);
+    assert.equal(retryReplayRead(new SyntaxError('Invalid JSON')), false);
+});
+
 test('duplicate keeps skills and appearance with a fresh identity, without copying runtime history or credentials', () => {
     const original = { agent_id: 3, agent_type: 'JiuwenClawAgent', kwargs: {
         id: 3, name: 'Ari', profile: { name: 'Ari', appearance: { character_sprite: 'Guide' } },
@@ -101,6 +114,7 @@ import {
     displayStoredReplayText,
     getMapZoomBounds,
     shouldShowInitialReplayLoader,
+    retryReplayRead,
     snapAxisToDevicePixels,
     snapZoomToTileGrid,
 } from '../src/pages/PixelReplay/replayPure.ts';

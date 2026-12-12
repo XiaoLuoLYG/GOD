@@ -1,5 +1,13 @@
 // Pure helpers for the control-room regressions. No Phaser or React imports.
 
+// The backend creates the replay database during startup. Other missing files need a user fix.
+export function retryReplayRead(error: unknown): boolean {
+    if (error instanceof TypeError) return /fetch|network|load failed/i.test(error.message);
+    if (!(error instanceof Error)) return false;
+    return /^(408|429|5\d\d)\b/.test(error.message) ||
+        (error.message.startsWith('404 ') && error.message.includes('Database not found'));
+}
+
 export const STORED_REPLAY_TEXT_EN: Record<string, string> = {
     'Jiuwen Alice 正在公园和大家碰头':
         'Jiuwen Alice is meeting everyone in Johnson Park.',
