@@ -67,6 +67,7 @@ class MapDraftPatchRequest(BaseModel):
 
 class PublishDraftRequest(BaseModel):
     map_id: str | None = None
+    expected_map_id: str | None = None
 
 
 class MapDraftResponse(BaseModel):
@@ -85,10 +86,13 @@ class MapDraftResponse(BaseModel):
     collision_data: list[int] = Field(default_factory=list)
 
 
-class PublishDraftResponse(BaseModel):
+class PublishPreview(BaseModel):
     map_id: str
     requested_map_id: str
     renamed: bool = False
+
+
+class PublishDraftResponse(PublishPreview):
     package_path: str
     manifest_path: str
     validation: MapValidationStatus
@@ -247,6 +251,11 @@ async def validate_draft(draft_id: str) -> MapDraftResponse:
     return _draft_response(map_generation.validate_draft(root=_agentsociety_root(), draft_id=draft_id))
 
 
+@router.get("/publish-preview")
+def preview_publish_id(map_id: str) -> PublishPreview:
+    return PublishPreview.model_validate(map_generation.preview_publish_id(_agentsociety_root(), map_id))
+
+
 @router.post("/drafts/{draft_id}/publish", response_model=PublishDraftResponse)
 async def publish_draft(draft_id: str, request: PublishDraftRequest) -> PublishDraftResponse:
     return PublishDraftResponse.model_validate(
@@ -254,6 +263,7 @@ async def publish_draft(draft_id: str, request: PublishDraftRequest) -> PublishD
             root=_agentsociety_root(),
             draft_id=draft_id,
             map_id=request.map_id,
+            expected_map_id=request.expected_map_id,
         )
     )
 
