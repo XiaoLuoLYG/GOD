@@ -22,6 +22,10 @@
     margin-bottom: 4px;
 }
 
+.setup-launch {
+    margin-bottom: 18px;
+}
+
 .setup-step-card,
 .setup-card {
     border-radius: 8px;

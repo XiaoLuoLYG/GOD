@@ -224,6 +224,27 @@ def test_setup_status_exposes_setup_mode(monkeypatch, tmp_path):
     assert status["setup_mode"] is True
 
 
+def test_setup_progress_follows_only_the_current_launch(monkeypatch, tmp_path):
+    _configure_tmp_god(monkeypatch, tmp_path)
+    monkeypatch.setenv("GOD_SETUP_MODE", "1")
+    app = FastAPI()
+    app.include_router(god_setup.router)
+    client = TestClient(app)
+    request = god_setup._write_start_request("demo", "1", tmp_path)
+    path = god_setup._start_request_file()
+    url = "/api/v1/god/setup/start-request?request_id=" + request["request_id"]
+
+    assert client.get(url).json() == {"phase": "queued"}
+    consumed = path.rename(str(path) + ".consumed")
+    assert client.get(url).json() == {"phase": "preparing"}
+    consumed.rename(str(path) + ".failed")
+    assert client.get(url).json() == {"phase": "setupFailed"}
+    assert client.get(url + "other").json() == {"phase": "queued"}
+    monkeypatch.delenv("GOD_SETUP_MODE")
+    monkeypatch.setenv("GOD_PRIME_FIRST_STEP", "0")
+    assert client.get(url).json() == {"phase": "starting", "prime_first_step": False}
+
+
 def test_setup_saves_the_codex_runtime_without_exposing_credentials(monkeypatch, tmp_path):
     _configure_tmp_god(monkeypatch, tmp_path)
     (tmp_path / ".env").write_text("GOD_LLM_API_KEY=sk-test-secret\nGOD_LLM_MODEL=gpt-test\n", encoding="utf-8")

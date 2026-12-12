@@ -380,12 +380,17 @@ PY
 wait_for_port() {
   local port="$1"
   local label="$2"
-  local timeout="$3" pid_file="$4" setting="$5"
+  local timeout="$3" pid_file="$4" setting="$5" service_pid log_name
+  service_pid="$(cat "$pid_file")"
+  log_name="${pid_file##*/}"
   local deadline=$((SECONDS + timeout))
   while (( SECONDS < deadline )); do
     if service_port_up "$port" "$pid_file" "$setting"; then
       log "$label ready on port $port"
       return 0
+    fi
+    if [[ "$service_pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$service_pid" 2>/dev/null; then
+      die "$label exited during startup. See $LOG_DIR/${log_name%.pid}.log"
     fi
     sleep 1
   done
@@ -762,12 +767,15 @@ setup_deps() {
   (cd "$BACKEND_ROOT/frontend" && node "$ROOT_DIR/scripts/god_frontend_deps.mjs" "control-room")
 
   [[ "$runtime_required" == "1" ]] || return 0
+  setup_runtime_deps
+}
 
+setup_runtime_deps() {
   if [[ "$RUNTIME_ROOT" == "$MANAGED_RUNTIME" ]]; then
-    (cd "$BACKEND_ROOT" && uv run --no-sync python "$ROOT_DIR/scripts/god_runtime.py" --sync)
+    (cd "$BACKEND_ROOT" && uv run --no-sync python "$ROOT_DIR/scripts/god_runtime.py" --sync) || return 1
   else
     log "Syncing external agent runtime Python dependencies"
-    (cd "$RUNTIME_ROOT" && uv sync --locked --quiet)
+    (cd "$RUNTIME_ROOT" && uv sync --locked --quiet) || return 1
   fi
 
   [[ "$RUNTIME_MODE" == "dev" ]] || return 0
@@ -1027,6 +1035,12 @@ wait_for_start_request() {
   while [[ -n "$setup_pids" && "$setup_pids" == "$(cat "$FRONTEND_PID_FILE" "$BACKEND_PID_FILE" 2>/dev/null)" ]]; do
     if [[ -f "$START_REQUEST_FILE" ]]; then
       consume_start_request
+      # Keep the wizard reachable until optional downloads finish, including retries.
+      if [[ "${GOD_SKIP_SETUP:-0}" != "1" && "$(experiment_requires_runtime)" == "1" ]] && ! setup_runtime_deps; then
+        mv -f "$START_REQUEST_FILE.consumed" "$START_REQUEST_FILE.failed"
+        log "Runtime setup failed. Retry or choose another backend in the setup wizard."
+        continue
+      fi
       return 0
     fi
     sleep 2
@@ -1055,11 +1069,7 @@ start_with_setup_if_needed() {
   fi
 
   log "No complete experiment configuration found; starting setup wizard first"
-  start_setup_services
-  wait_for_start_request
-  unset GOD_SETUP_MODE
-  stop_control_services
-  start_all
+  configure_experiment
 }
 
 configure_experiment() {
@@ -1069,7 +1079,7 @@ configure_experiment() {
   wait_for_start_request
   unset GOD_SETUP_MODE
   stop_control_services
-  start_all
+  start_all from-wizard
 }
 
 create_session() {
@@ -1100,7 +1110,9 @@ start_all() {
   preflight_control_ports reuse
   local runtime_required
   runtime_required="$(experiment_requires_runtime)"
-  setup_deps "$runtime_required"
+  if [[ "${1:-}" != from-wizard ]]; then
+    setup_deps "$runtime_required"
+  fi
   prepare_experiment "$runtime_required"
   if [[ "$runtime_required" == "1" ]]; then
     start_runtime

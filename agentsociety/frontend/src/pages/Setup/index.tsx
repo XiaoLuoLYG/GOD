@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Alert,
     Button,
@@ -54,6 +54,8 @@ import {
     type AgentFormValues,
     type AgentRecord,
 } from '../AgentBuilder/agentEditor';
+import LaunchNotice from './LaunchNotice';
+import { pendingLaunch, type LaunchResult, type PendingLaunch } from './launchProgress';
 import './style.css';
 
 const { Text, Title, Paragraph } = Typography;
@@ -173,12 +175,6 @@ type LatestDraftPayload = {
     generated_at?: string;
     basics?: Partial<BasicsForm>;
     draft?: DraftPayload | null;
-};
-
-type LaunchResult = {
-    hypothesis_id: string;
-    experiment_id: string;
-    workspace_path: string;
 };
 
 type CodexStatus = 'ready' | 'logged_out' | 'missing' | 'unavailable';
@@ -347,7 +343,7 @@ const saveStoredBasics = (values: BasicsForm) => {
 
 const PENDING_LAUNCH_STORAGE_KEY = 'god.setup.pendingLaunch';
 
-const readPendingLaunch = (): LaunchResult | null => {
+const readPendingLaunch = (): PendingLaunch | null => {
     if (typeof window === 'undefined') {
         return null;
     }
@@ -356,29 +352,26 @@ const readPendingLaunch = (): LaunchResult | null => {
         if (!raw) {
             return null;
         }
-        const parsed = JSON.parse(raw) as Partial<LaunchResult>;
+        const parsed = JSON.parse(raw) as PendingLaunch;
         if (!parsed.hypothesis_id || !parsed.experiment_id || !parsed.workspace_path) {
             return null;
         }
-        return {
-            hypothesis_id: parsed.hypothesis_id,
-            experiment_id: parsed.experiment_id,
-            workspace_path: parsed.workspace_path,
-        };
+        return pendingLaunch(parsed);
     } catch {
         return null;
     }
 };
 
-const writePendingLaunch = (result: LaunchResult | null) => {
+const writePendingLaunch = (result: PendingLaunch | null) => {
     if (typeof window === 'undefined') {
         return;
     }
-    if (!result) {
-        window.sessionStorage.removeItem(PENDING_LAUNCH_STORAGE_KEY);
-        return;
+    try {
+        if (result) window.sessionStorage.setItem(PENDING_LAUNCH_STORAGE_KEY, JSON.stringify(result));
+        else window.sessionStorage.removeItem(PENDING_LAUNCH_STORAGE_KEY);
+    } catch {
+        // Continue the active handoff in memory when browser storage is disabled.
     }
-    window.sessionStorage.setItem(PENDING_LAUNCH_STORAGE_KEY, JSON.stringify(result));
 };
 
 const replayPathForLaunch = (result: LaunchResult) => (
@@ -426,7 +419,7 @@ export default function SetupPage() {
     const [startingBuiltin, setStartingBuiltin] = useState<string | null>(null);
     const [builtinAgentCounts, setBuiltinAgentCounts] = useState<Record<string, number>>({});
     const [latestDraftAvailable, setLatestDraftAvailable] = useState(false);
-    const [launchPending, setLaunchPending] = useState<LaunchResult | null>(restoredPendingLaunch);
+    const [launchPending, setLaunchPending] = useState<PendingLaunch | null>(restoredPendingLaunch);
     const [packageImportOpen, setPackageImportOpen] = useState<false | 'map' | 'experiment'>(false);
     const [agentModalOpen, setAgentModalOpen] = useState(false);
     const [editingAgentId, setEditingAgentId] = useState<number | null>(null);
@@ -502,25 +495,6 @@ export default function SetupPage() {
         return path;
     };
     const draftJsonHasErrors = Boolean(contextJsonError || stepsJsonError);
-
-    const renderLaunchPendingAlert = (marginBottom = 18) => (
-        launchPending ? (
-            <Alert
-                type="success"
-                showIcon
-                message={copy('launchPending.title')}
-                description={(
-                    <Space direction="vertical" size={4}>
-                        <Text>{copy('launchPending.description')}</Text>
-                        <Text code>
-                            {launchPending.hypothesis_id} / experiment_{launchPending.experiment_id}
-                        </Text>
-                    </Space>
-                )}
-                style={{ marginBottom }}
-            />
-        ) : null
-    );
 
     const loadStatus = async (): Promise<SetupStatus | null> => {
         setLoadingStatus(true);
@@ -669,8 +643,9 @@ export default function SetupPage() {
 
     const completeLaunch = (result: LaunchResult, setupMode: boolean, delayMs: number) => {
         if (setupMode) {
-            writePendingLaunch(result);
-            setLaunchPending(result);
+            const pending = pendingLaunch(result);
+            writePendingLaunch(pending);
+            setLaunchPending(pending);
             return;
         }
         writePendingLaunch(null);
@@ -678,6 +653,12 @@ export default function SetupPage() {
             navigate(replayPathForLaunch(result));
         }, delayMs);
     };
+
+    const openLiveSession = useCallback((result: PendingLaunch) => {
+        writePendingLaunch(null);
+        setLaunchPending(null);
+        navigate(replayPathForLaunch(result));
+    }, [navigate]);
 
     const abandonPendingLaunch = () => {
         writePendingLaunch(null);
@@ -872,38 +853,6 @@ export default function SetupPage() {
         setBuiltinModalOpen(false);
         setCurrentStep(2);
     };
-
-    useEffect(() => {
-        if (!launchPending) {
-            return undefined;
-        }
-        let cancelled = false;
-        const pending = launchPending;
-        const checkLiveSession = async () => {
-            const url = `/api/v1/live-experiments/${encodeURIComponent(pending.hypothesis_id)}`
-                + `/${encodeURIComponent(pending.experiment_id)}/status`
-                + `?workspace_path=${encodeURIComponent(pending.workspace_path)}`;
-            try {
-                const live = await fetchJson<{ step_count: number; status: string }>(url);
-                if (cancelled || live.step_count === 0 || live.status === 'stopped' || live.status === 'failed') {
-                    return;
-                }
-                writePendingLaunch(null);
-                setLaunchPending(null);
-                navigate(replayPathForLaunch(pending));
-            } catch {
-                // The launcher is restarting the backend or creating the live session.
-            }
-        };
-        void checkLiveSession();
-        const timer = window.setInterval(() => {
-            void checkLiveSession();
-        }, 2000);
-        return () => {
-            cancelled = true;
-            window.clearInterval(timer);
-        };
-    }, [launchPending, navigate]);
 
     const validateContextJsonText = (text: string) => {
         try {
@@ -1259,9 +1208,17 @@ export default function SetupPage() {
                 type="info"
                 showIcon
                 message={copy('model.notice')}
+                description={(
+                    <a
+                        href={`https://xiaoluolyg.github.io/GOD/replays/god-town/?lang=${i18n.language?.startsWith('zh') ? 'zh' : 'en'}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        {copy('model.replay')}
+                    </a>
+                )}
                 style={{ marginBottom: 18 }}
             />
-            {renderLaunchPendingAlert()}
             <Form form={modelForm} layout="vertical" disabled={testingConnection} onValuesChange={() => setConnectionResult(null)}>
                 <Form.Item
                     name="GOD_AGENT_BACKEND"
@@ -1487,7 +1444,6 @@ export default function SetupPage() {
 
     const renderExperimentChoiceStep = () => (
         <Card className="setup-card" title={<Space><ExperimentOutlined />{copy('choice.title')}</Space>}>
-            {renderLaunchPendingAlert()}
             <Alert
                 type="info"
                 showIcon
@@ -1956,7 +1912,6 @@ export default function SetupPage() {
         <Card className="setup-card" title={<Space><CheckCircleOutlined />{copy('confirm.title')}</Space>}>
             {draft ? (
                 <>
-                    {renderLaunchPendingAlert(16)}
                     <div className="setup-confirm-grid">
                         <div>
                             <Text type="secondary">{copy('confirm.experimentTitle')}</Text>
@@ -1984,7 +1939,7 @@ export default function SetupPage() {
                             type="primary"
                             icon={<PlayCircleOutlined />}
                             loading={publishing}
-                            disabled={draftJsonHasErrors}
+                            disabled={draftJsonHasErrors || !!launchPending}
                             onClick={publishAndStart}
                         >
                             {copy('confirm.saveAndLaunch')}
@@ -2051,6 +2006,20 @@ export default function SetupPage() {
                 <Card className="setup-step-card" variant="borderless">
                     <Steps current={currentStep} items={stepItems} onChange={(nextStep) => { void goToStep(nextStep); }} />
                 </Card>
+                {launchPending && (
+                    <LaunchNotice
+                        key={launchPending.startedAt}
+                        pending={launchPending}
+                        onReady={openLiveSession}
+                        onDismiss={(returnToModel) => {
+                            abandonPendingLaunch();
+                            if (returnToModel) {
+                                setCurrentStep(0);
+                                void loadStatus();
+                            }
+                        }}
+                    />
+                )}
                 {content}
             </div>
             {draft && (

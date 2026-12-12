@@ -1,5 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { livePhase, pendingLaunch } from '../src/pages/Setup/launchProgress.ts';
+
+test('launch handoff persists only the identifiers and original start time', () => {
+    const ids = { hypothesis_id: 'town', experiment_id: '1', workspace_path: '/tmp/demo' };
+    const pending = pendingLaunch({ ...ids, start_request: { request_id: 'known' }, extra: 'private' }, 100);
+    assert.deepEqual(pending, { ...ids, request_id: 'known', startedAt: 100 });
+    assert.deepEqual(pendingLaunch(pending, 200), pending);
+    assert.equal(pendingLaunch({ ...ids, request_id: 'resume' }, 200).request_id, 'resume');
+    assert.equal(pendingLaunch(ids, 300).startedAt, 300);
+});
+
+test('a failed or stopped launch cannot be mistaken for a ready first frame', () => {
+    assert.equal(livePhase({ status: 'failed', step_count: 1 }), 'failed');
+    assert.equal(livePhase({ status: 'stopped', step_count: 0 }), 'stopped');
+    assert.equal(livePhase({ status: 'running_step', step_count: 0 }), 'running');
+    assert.equal(livePhase({ status: 'initializing', step_count: 0 }, false), 'starting');
+    assert.equal(livePhase({ status: 'waiting', step_count: 0 }), 'starting');
+    assert.equal(livePhase({ status: 'waiting', step_count: 0 }, false), 'ready');
+    assert.equal(livePhase({ status: 'waiting', step_count: 1 }), 'ready');
+});
 
 import {
     displayStoredReplayText,

@@ -1987,7 +1987,10 @@ def _write_start_request(hypothesis_id: str, experiment_id: str, workspace_path:
     }
     path = _start_request_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    # The launcher polls this file. Publish the complete request in a single rename.
+    pending = path.with_suffix(f".{payload['request_id']}.tmp")
+    pending.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    pending.replace(path)
     return payload
 
 
@@ -2491,6 +2494,22 @@ async def publish_experiment(request: PublishRequest) -> dict[str, Any]:
         "start_request": activation["start_request"],
         "warnings": draft["warnings"],
     }
+
+
+@router.get("/start-request")
+async def start_progress(request_id: str) -> dict[str, Any]:
+    """Report this request's handoff without exposing local paths or installer logs."""
+    if os.environ.get("GOD_SETUP_MODE") != "1":
+        return {"phase": "starting", "prime_first_step": os.environ.get("GOD_PRIME_FIRST_STEP") != "0"}
+    path = _start_request_file()
+    for suffix, phase in ((".failed", "setupFailed"), (".consumed", "preparing")):
+        try:
+            record = json.loads(path.with_name(path.name + suffix).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict) and record.get("request_id") == request_id:
+            return {"phase": phase}
+    return {"phase": "queued"}
 
 
 @router.post("/start-request")
