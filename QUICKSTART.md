@@ -108,6 +108,8 @@ Run `./scripts/god.sh configure` (`.\scripts\god.cmd configure` on Windows) to c
 
 Only experiments that use JiuwenSwarm need the runtime download (about 43 MiB plus dependencies). GOD tries GitHub and then AtomGit, checks SHA-256 and caches it under `.god/jiuwen-*` in this checkout. If interrupted, run `start` again. To use an existing compatible source installation, set `RUNTIME_ROOT` to its absolute path before launching. Run `stop` before upgrading an existing checkout.
 
+JiuwenSwarm runs in `app` mode by default. The GOD control room includes everything needed to run the experiment. To use the separate JiuwenSwarm development UI on port 6173, set `RUNTIME_MODE=dev` in `.env` and run `restart`. This installs its additional frontend dependencies. Remove the setting and restart to return to the default.
+
 When Codex is missing or signed out, the wizard shows installation or sign-in steps. You can pick either of the other runtime options and continue. Click **Save and Resume Current Experiment** to apply a new default to the current run.
 
 Each resident has a Codex conversation for its incoming messages, observations, interventions, and targeted Ask questions. Codex stores the conversation history. GOD stores world state, skill memory, and replay, and sends skill outcomes back on the next turn. The `restart` command resumes the current run's conversations. The `new-run` command starts fresh conversations. A resident with memory disabled in the experiment uses a temporary conversation for each turn.

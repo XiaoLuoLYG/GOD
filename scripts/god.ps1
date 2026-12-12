@@ -136,7 +136,7 @@ function Refresh-ConfigFromEnv {
   $script:LiveWorkspacePath = Get-EnvValue "LIVE_WORKSPACE_PATH" (Join-Path $script:BackendRoot "quick_experiments")
 
   $script:RuntimeInstance = Get-EnvValue "RUNTIME_INSTANCE" "god-town"
-  $script:RuntimeMode = Get-EnvValue "RUNTIME_MODE" "dev"
+  $script:RuntimeMode = Get-EnvValue "RUNTIME_MODE" "app"
   $script:RuntimeLanguage = Get-EnvValue "RUNTIME_LANGUAGE" "zh"
   $script:RuntimeLegacyInstances = (Get-EnvValue "RUNTIME_LEGACY_INSTANCES" "jiuwenclaw-town jiuwenclaw-town-native-skill").Split(" ", [System.StringSplitOptions]::RemoveEmptyEntries)
   $script:RuntimeAgentPort = [int](Get-EnvValue "RUNTIME_AGENT_PORT" "19092")
@@ -610,7 +610,9 @@ function Get-SetupUrl {
 
 function Show-FrontendLinks {
   Write-Host ("Control room:     {0}" -f (Get-ReplayUrl))
-  Write-Host ("Agent runtime UI: {0}" -f $script:RuntimeUiUrl)
+  if (Test-OwnedPort $script:RuntimeUiPort $script:RuntimePidFile) {
+    Write-Host ("Agent runtime UI: {0}" -f $script:RuntimeUiUrl)
+  }
 }
 
 function Open-BrowserWindow {
@@ -624,7 +626,7 @@ function Open-BrowserWindow {
 function Open-FrontendPages {
   Write-GodLog "Opening frontend pages"
   Open-BrowserWindow (Get-ReplayUrl)
-  if (Test-PortOpen $script:RuntimeUiPort) {
+  if (Test-OwnedPort $script:RuntimeUiPort $script:RuntimePidFile) {
     Open-BrowserWindow $script:RuntimeUiUrl
   }
 }
@@ -958,7 +960,7 @@ function Remove-RuntimeRegistryEntries {
   $helper = Join-PathMany $script:RootDir "scripts" "god_runtime_instance.py"
   Push-Location $script:RuntimeRoot
   try {
-    & (Get-ToolPath @("uv")) run --locked python $helper forget @names
+    & (Get-ToolPath @("uv")) run --no-sync python $helper forget @names
     if ($LASTEXITCODE -ne 0) {
       Write-GodLog "Could not update runtime registry; continuing reset"
     }
@@ -1092,7 +1094,8 @@ function Setup-Dependencies {
   }
 
   if ($null -eq $RuntimeRequired) {
-    $RuntimeRequired = (-not (Test-Path -LiteralPath (Get-ExperimentConfigPath) -PathType Leaf)) -or (Test-ExperimentRequiresRuntime)
+    $selected = $script:InitialEnv.GOD_EXPERIMENT -or $script:InitialEnv.GOD_HYPOTHESIS_ID -or (Test-CurrentExperimentConfig)
+    $RuntimeRequired = $selected -and (Test-ExperimentRequiresRuntime)
   }
 
   $uv = Get-ToolPath @("uv")
@@ -1110,12 +1113,13 @@ function Setup-Dependencies {
   }
 
   if ($script:RuntimeRoot -eq $script:ManagedRuntime) {
-    $python = Join-PathMany $script:BackendRoot ".venv" "Scripts" "python.exe"
-    Invoke-CheckedCommand -FilePath $python -Arguments @((Join-Path $PSScriptRoot "god_runtime.py")) -WorkingDirectory $script:RootDir
+    $install = @("run", "--no-sync", "--managed-python", "python", (Join-Path $PSScriptRoot "god_runtime.py"))
+    Invoke-CheckedCommand -FilePath $uv -Arguments $install -WorkingDirectory $script:BackendRoot
   }
   Write-GodLog "Syncing agent runtime Python dependencies"
   Invoke-CheckedCommand -FilePath $uv -Arguments @("sync", "--locked", "--managed-python") -WorkingDirectory $script:RuntimeRoot
 
+  if ($script:RuntimeMode -ne "dev") { return }
   $runtimeFrontend = Join-PathMany $script:RuntimeRoot "jiuwenswarm" "channels" "web" "frontend"
   Invoke-CheckedCommand -FilePath $node -Arguments @($installFrontend, "runtime UI") -WorkingDirectory $runtimeFrontend
 }
@@ -1184,7 +1188,7 @@ function Start-Runtime {
   $agentReady = Test-ServicePort $script:RuntimeAgentPort $script:RuntimePidFile RUNTIME_AGENT_PORT
   $webReady = Test-ServicePort $script:RuntimeWebPort $script:RuntimePidFile RUNTIME_WEB_PORT
   $gatewayReady = Test-ServicePort $script:RuntimeGatewayPort $script:RuntimePidFile RUNTIME_GATEWAY_PORT
-  $uiReady = Test-ServicePort $script:RuntimeUiPort $script:RuntimePidFile RUNTIME_UI_PORT
+  $uiReady = $script:RuntimeMode -eq "app" -or (Test-ServicePort $script:RuntimeUiPort $script:RuntimePidFile RUNTIME_UI_PORT)
   $ready = $agentReady -and $webReady -and $gatewayReady -and $uiReady
   if ((-not $ready) -and (Get-ServiceProcessId $script:RuntimePidFile)) {
     Stop-PidFile $script:RuntimePidFile "agent runtime"
@@ -1209,7 +1213,9 @@ function Start-Runtime {
   Wait-ForPort $script:RuntimeAgentPort "Agent runtime" 180 $script:RuntimePidFile RUNTIME_AGENT_PORT
   Wait-ForPort $script:RuntimeWebPort "Agent runtime web" 120 $script:RuntimePidFile RUNTIME_WEB_PORT
   Wait-ForPort $script:RuntimeGatewayPort "Agent runtime gateway" 120 $script:RuntimePidFile RUNTIME_GATEWAY_PORT
-  Wait-ForPort $script:RuntimeUiPort "Agent runtime UI" 120 $script:RuntimePidFile RUNTIME_UI_PORT
+  if ($script:RuntimeMode -ne "app") {
+    Wait-ForPort $script:RuntimeUiPort "Agent runtime UI" 120 $script:RuntimePidFile RUNTIME_UI_PORT
+  }
 }
 
 function Test-BackendHealthy {
@@ -1470,7 +1476,9 @@ function Show-Status {
   Show-PortStatus "Agent runtime" $script:RuntimeAgentPort $script:RuntimePidFile
   Show-PortStatus "Agent runtime web" $script:RuntimeWebPort $script:RuntimePidFile
   Show-PortStatus "Agent runtime gateway" $script:RuntimeGatewayPort $script:RuntimePidFile
-  Show-PortStatus "Agent runtime UI" $script:RuntimeUiPort $script:RuntimePidFile
+  if ($script:RuntimeMode -ne "app" -or (Test-OwnedPort $script:RuntimeUiPort $script:RuntimePidFile)) {
+    Show-PortStatus "Agent runtime UI" $script:RuntimeUiPort $script:RuntimePidFile
+  }
   Write-Host ""
   Write-Host "URLs"
   Show-FrontendLinks

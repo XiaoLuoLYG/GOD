@@ -15,7 +15,10 @@ MIRRORS = (
     "https://github.com/XiaoLuoLYG/GOD/releases/download/public-site-packs/",
     "https://atomgit.com/yigeluo/GOD/releases/download/public-site-packs/",
 )
-REQUIRED = ("pyproject.toml", "uv.lock", "jiuwenswarm/channels/web/frontend/package-lock.json")
+REQUIRED = (
+    "pyproject.toml", "uv.lock", "jiuwenswarm/start_services.py", "jiuwenswarm/instance_manager/__init__.py",
+    "jiuwenswarm/channels/web/frontend/package.json", "jiuwenswarm/channels/web/frontend/package-lock.json",
+)
 
 
 def download(archive, name, digest):

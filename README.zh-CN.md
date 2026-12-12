@@ -361,7 +361,7 @@ uv run python scripts/validate_map_package.py custom/maps/<map_id>
 
 ## 🙌 致谢
 
-GOD 构建在开源研究和开源代码之上。仓库内集成了两份精简过的上游代码：
+GOD 仓库包含精简的 AgentSociety 源码。实验用到九问时，启动器才会安装 JiuwenSwarm。
 
 - [AgentSociety](https://github.com/tsinghua-fib-lab/AgentSociety)：大规模 generative-agent 模拟框架。
 - [JiuwenSwarm](https://github.com/openJiuwen-ai/jiuwenswarm)：进程外 Agent runtime。
@@ -423,6 +423,6 @@ GOD 构建在开源研究和开源代码之上。仓库内集成了两份精简�
 
 ## 📄 License
 
-[Apache-2.0](LICENSE)。集成的上游代码各自保留了它们的 LICENSE / NOTICE，对应子树仍受其约束。
+[Apache-2.0](LICENSE)。AgentSociety 源码与可选的 JiuwenSwarm 运行包各自保留上游许可和声明文件。
 
 <p align="center"><sub>如果 GOD 对你有用，点个 ⭐ 能帮更多人找到它。</sub></p>

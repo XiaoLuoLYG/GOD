@@ -13,7 +13,7 @@ Runtime bridge
 - Agent WebSocket: ``RUNTIME_AGENT_PORT=19092``
 - Runtime web: ``RUNTIME_WEB_PORT=20000``
 - Runtime gateway: ``RUNTIME_GATEWAY_PORT=20001``
-- Runtime UI: ``RUNTIME_UI_PORT=6173``
+- 九问开发界面（可选）：``RUNTIME_UI_PORT=6173``。默认的 ``app`` 模式只启动上面三项服务。在 ``.env`` 中设置 ``RUNTIME_MODE=dev`` 并重启后，才会安装和启动该界面。
 
 Skill 包
 --------

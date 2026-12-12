@@ -35,10 +35,12 @@ class RuntimeInstallTest(unittest.TestCase):
         digest = self.package()
         (self.primary / self.archive.name).write_bytes(b"interrupted download")
         runtime.install(self.dest, digest, self.archive.name)
-        lock = self.dest / "uv.lock"
-        lock.unlink()
-        runtime.install(self.dest, digest, self.archive.name)
-        self.assertEqual(lock.read_text(), "fixture")
+        for name in ("uv.lock", "jiuwenswarm/start_services.py", "jiuwenswarm/channels/web/frontend/package.json"):
+            with self.subTest(missing=name):
+                path = self.dest / name
+                path.unlink()
+                runtime.install(self.dest, digest, self.archive.name)
+                self.assertEqual(path.read_text(), "fixture")
         with patch.object(runtime, "urlopen", side_effect=AssertionError("unexpected download")):
             runtime.install(self.dest, digest, self.archive.name)
 

@@ -37,7 +37,7 @@ CURRENT_EXPERIMENT_FILE="$STATE_DIR/current_experiment.json"
 START_REQUEST_FILE="$RUN_DIR/start-request.json"
 
 RUNTIME_INSTANCE="${RUNTIME_INSTANCE:-god-town}"
-RUNTIME_MODE="${RUNTIME_MODE:-dev}"
+RUNTIME_MODE="${RUNTIME_MODE:-app}"
 RUNTIME_LANGUAGE="${RUNTIME_LANGUAGE:-zh}"
 RUNTIME_LEGACY_INSTANCES="${RUNTIME_LEGACY_INSTANCES:-jiuwenclaw-town jiuwenclaw-town-native-skill}"
 RUNTIME_AGENT_PORT="${RUNTIME_AGENT_PORT:-19092}"
@@ -451,7 +451,9 @@ stop_live_url() {
 
 print_frontend_links() {
   printf 'Control room:     %s\n' "$(replay_url)"
-  printf 'Agent runtime UI: %s\n' "$runtime_ui_url"
+  if owns_port "$RUNTIME_UI_PORT" "$RUNTIME_PID_FILE"; then
+    printf 'Agent runtime UI: %s\n' "$runtime_ui_url"
+  fi
 }
 
 open_browser_window() {
@@ -466,7 +468,7 @@ open_frontend_pages() {
   command_exists open || return 0
   log "Opening frontend pages"
   open_browser_window "$(replay_url)"
-  if is_port_open "$RUNTIME_UI_PORT"; then
+  if owns_port "$RUNTIME_UI_PORT" "$RUNTIME_PID_FILE"; then
     open_browser_window "$runtime_ui_url"
   fi
 }
@@ -696,7 +698,7 @@ remove_runtime_registry_entries() {
   command_exists uv || return 0
   (
     cd "$RUNTIME_ROOT"
-    uv run --locked python "$ROOT_DIR/scripts/god_runtime_instance.py" forget "$RUNTIME_INSTANCE" $RUNTIME_LEGACY_INSTANCES
+    uv run --no-sync python "$ROOT_DIR/scripts/god_runtime_instance.py" forget "$RUNTIME_INSTANCE" $RUNTIME_LEGACY_INSTANCES
   ) || log "Could not update runtime registry; continuing reset"
 }
 
@@ -745,8 +747,10 @@ setup_deps() {
     return 0
   fi
 
-  local runtime_required="${1:-1}"
-  if [[ $# == 0 && -f "$(experiment_config_path)" ]]; then
+  local runtime_required="${1:-0}"
+  # With no selection, setup prepares the wizard only.
+  if [[ $# == 0 ]] && { [[ -n "$GOD_EXPERIMENT_WAS_EXPLICIT$GOD_HYPOTHESIS_ID_WAS_EXPLICIT" ]] \
+      || has_current_experiment_config; }; then
     runtime_required="$(experiment_requires_runtime)"
   fi
 
@@ -760,11 +764,12 @@ setup_deps() {
   [[ "$runtime_required" == "1" ]] || return 0
 
   if [[ "$RUNTIME_ROOT" == "$MANAGED_RUNTIME" ]]; then
-    "$BACKEND_ROOT/.venv/bin/python" "$ROOT_DIR/scripts/god_runtime.py"
+    (cd "$BACKEND_ROOT" && uv run --no-sync python "$ROOT_DIR/scripts/god_runtime.py")
   fi
   log "Syncing agent runtime Python dependencies"
   (cd "$RUNTIME_ROOT" && uv sync --locked --quiet)
 
+  [[ "$RUNTIME_MODE" == "dev" ]] || return 0
   local runtime_frontend="$RUNTIME_ROOT/jiuwenswarm/channels/web/frontend"
   (cd "$runtime_frontend" && node "$ROOT_DIR/scripts/god_frontend_deps.mjs" "runtime UI")
 }
@@ -826,7 +831,9 @@ start_runtime() {
   service_port_up "$RUNTIME_AGENT_PORT" "$RUNTIME_PID_FILE" RUNTIME_AGENT_PORT || ready=0
   service_port_up "$RUNTIME_WEB_PORT" "$RUNTIME_PID_FILE" RUNTIME_WEB_PORT || ready=0
   service_port_up "$RUNTIME_GATEWAY_PORT" "$RUNTIME_PID_FILE" RUNTIME_GATEWAY_PORT || ready=0
-  service_port_up "$RUNTIME_UI_PORT" "$RUNTIME_PID_FILE" RUNTIME_UI_PORT || ready=0
+  if [[ "$RUNTIME_MODE" != "app" ]]; then
+    service_port_up "$RUNTIME_UI_PORT" "$RUNTIME_PID_FILE" RUNTIME_UI_PORT || ready=0
+  fi
   if [[ "$ready" == "0" ]] && service_processes "$RUNTIME_PID_FILE" >/dev/null; then
     kill_pid_file "$RUNTIME_PID_FILE" "agent runtime"
   fi
@@ -846,7 +853,9 @@ start_runtime() {
   wait_for_port "$RUNTIME_AGENT_PORT" "Agent runtime" 180 "$RUNTIME_PID_FILE" RUNTIME_AGENT_PORT
   wait_for_port "$RUNTIME_WEB_PORT" "Agent runtime web" 120 "$RUNTIME_PID_FILE" RUNTIME_WEB_PORT
   wait_for_port "$RUNTIME_GATEWAY_PORT" "Agent runtime gateway" 120 "$RUNTIME_PID_FILE" RUNTIME_GATEWAY_PORT
-  wait_for_port "$RUNTIME_UI_PORT" "Agent runtime UI" 120 "$RUNTIME_PID_FILE" RUNTIME_UI_PORT
+  if [[ "$RUNTIME_MODE" != "app" ]]; then
+    wait_for_port "$RUNTIME_UI_PORT" "Agent runtime UI" 120 "$RUNTIME_PID_FILE" RUNTIME_UI_PORT
+  fi
 }
 
 start_backend() {
@@ -1141,7 +1150,9 @@ print_status() {
   print_port_status "Agent runtime" "$RUNTIME_AGENT_PORT" "$RUNTIME_PID_FILE"
   print_port_status "Agent runtime web" "$RUNTIME_WEB_PORT" "$RUNTIME_PID_FILE"
   print_port_status "Agent runtime gateway" "$RUNTIME_GATEWAY_PORT" "$RUNTIME_PID_FILE"
-  print_port_status "Agent runtime UI" "$RUNTIME_UI_PORT" "$RUNTIME_PID_FILE"
+  if [[ "$RUNTIME_MODE" != "app" ]] || owns_port "$RUNTIME_UI_PORT" "$RUNTIME_PID_FILE"; then
+    print_port_status "Agent runtime UI" "$RUNTIME_UI_PORT" "$RUNTIME_PID_FILE"
+  fi
   printf '\nURLs\n'
   print_frontend_links
   printf 'Backend:          %s/health\n' "$backend_url"

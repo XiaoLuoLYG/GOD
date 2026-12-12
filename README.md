@@ -364,7 +364,7 @@ Full guide: **[CONTRIBUTING.md →](CONTRIBUTING.md)** covers branching, the PR 
 
 ## 🙌 Acknowledgements
 
-GOD builds on open research and open-source work. It bundles two trimmed upstream checkouts:
+GOD includes a trimmed copy of AgentSociety and installs JiuwenSwarm when an experiment needs it.
 
 - [AgentSociety](https://github.com/tsinghua-fib-lab/AgentSociety): large-scale generative-agent simulation framework.
 - [JiuwenSwarm](https://github.com/openJiuwen-ai/jiuwenswarm): out-of-process agent runtime.
@@ -426,6 +426,6 @@ Related works:
 
 ## 📄 License
 
-Released under the [Apache-2.0](LICENSE) license. Upstream LICENSE and NOTICE files are kept inside the integrated runtime checkouts and apply to those subtrees.
+Released under the [Apache-2.0](LICENSE) license. The AgentSociety source tree and the optional JiuwenSwarm package retain their upstream license and notice files.
 
 <p align="center"><sub>If GOD is useful to you, a ⭐ helps other people find it.</sub></p>
