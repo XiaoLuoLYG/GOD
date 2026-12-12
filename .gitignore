@@ -8,6 +8,8 @@
 
 # The public site reuses the built-in maps at build time.
 /_site/
+docs/site/public-data/replays/god-town/map/tiled-map.json
+docs/site/public-data/replays/pku-public-situation/map/tiled-map.json
 docs/site/public-data/replays/god-town/map/assets/tileset-*.png
 docs/site/public-data/replays/pku-public-situation/map/assets/tileset-*.png
 docs/site/public-data/replays/pku-public-situation/map/preview.png
