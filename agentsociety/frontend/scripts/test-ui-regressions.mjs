@@ -1,6 +1,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { livePhase, pendingLaunch } from '../src/pages/Setup/launchProgress.ts';
+import { syncResidents } from '../src/pages/PixelReplay/residentSync.ts';
+
+test('busy and offline sessions keep the saved config without attempting to add residents', async () => {
+    const unexpected = async () => assert.fail('must not sync');
+    const paused = await syncResidents(async () => 'running_step', unexpected, unexpected);
+    assert.equal(paused.phase, 'blocked');
+    assert.equal(paused.status, 'running_step');
+    const offline = await syncResidents(async () => { throw new Error('network'); }, unexpected, unexpected);
+    assert.equal(offline.status, 'offline');
+    assert.equal(offline.phase, 'blocked');
+});
+
+test('a rejected sync keeps the safe backend detail and a retry can add residents', async () => {
+    const waiting = async () => 'waiting';
+    const fail = async (detail) => syncResidents(waiting, async () => {
+        throw new Error('409 Conflict: ' + JSON.stringify({ detail }));
+    }, async () => {});
+    assert.match((await fail('Session is busy: asking')).detail, /Session is busy: asking/);
+    assert.doesNotMatch((await fail('Bearer private')).detail, /private/);
+    const result = await syncResidents(waiting, async () => 2, async () => {});
+    assert.equal(result.count, 2);
+    assert.equal(result.phase, 'complete');
+});
+
+test('retrying the replay refresh does not repeat a successful sync', async () => {
+    let syncs = 0;
+    const waiting = async () => 'waiting';
+    const add = async () => ++syncs;
+    const receipt = await syncResidents(waiting, add, async () => { throw new Error('offline'); });
+    assert.equal(receipt.phase, 'refresh');
+    const retry = await syncResidents(waiting, add, async () => {}, receipt);
+    assert.equal(retry.phase, 'complete');
+    assert.equal(retry.count, 1);
+    assert.equal(syncs, 1);
+});
 
 test('launch handoff persists only the identifiers and original start time', () => {
     const ids = { hypothesis_id: 'town', experiment_id: '1', workspace_path: '/tmp/demo' };

@@ -58,8 +58,13 @@ export default {
     pixel: {
         loading: {
             text: "正在加载小镇回放...",
-            startingLive: "正在启动实时实验并生成第一帧...",
-            retry: "GOD 正在准备小镇回放，等待服务和第一帧数据就绪... 第 {{attempt}} 次重试：{{error}}",
+            startingLive: "正在连接实时实验",
+            firstStep: "居民正在进行第一轮行动",
+            readingMap: "正在加载地图和居民资料",
+            readingFrames: "正在读取回放时间线",
+            elapsed: "已等待 {{seconds}} 秒",
+            slow: "第一次模型回复可能需要几分钟。请在启动终端查看实验进度。",
+            retry: "正在重新连接，第 {{attempt}} 次重试。{{error}}",
         },
         error: {
             title: "小镇回放无法启动",
@@ -207,7 +212,13 @@ export default {
             hotLoadReadyDescription: "保存新增或批量导入的智能体后，会同步到当前实时会话，并从下一步开始参与响应。",
             hotLoadPendingDescription: "当前实时会话正在处理步骤、询问、干预或自动执行。配置可先保存，回到等待中后再次保存或同步即可在下一步生效。",
             hotLoadSuccess: "已热加载 {{count}} 个智能体，下一步会参与响应。",
-            hotLoadWarning: "配置已保存；当前实时会话不在等待状态，需恢复到等待中后才能热加载新智能体。",
+            sync: {
+                blocked: "配置已保存，但无法确认同步。上次检查时会话为「{{status}}」。会话回到等待状态后，请重试同步。",
+                refresh: "配置已保存，实时会话新增了 {{count}} 位居民。回放刷新失败，请单独刷新回放。",
+                complete: "配置已保存。没有新的居民编号。已在运行的居民会在新一轮实验中使用修改后的配置。",
+                retrySync: "重试同步",
+                retryRefresh: "刷新回放",
+            },
         },
         fields: {
             action: "动作",

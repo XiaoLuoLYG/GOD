@@ -58,8 +58,13 @@ export default {
     pixel: {
         loading: {
             text: "Loading town replay...",
-            startingLive: "Starting the live experiment and generating the first frame...",
-            retry: "GOD is preparing the town replay. Waiting for services and the first frame... Retry {{attempt}}: {{error}}",
+            startingLive: "Connecting to the live experiment",
+            firstStep: "Residents are taking their first step",
+            readingMap: "Loading the map and resident profiles",
+            readingFrames: "Reading the replay timeline",
+            elapsed: "{{seconds}} s elapsed",
+            slow: "The first model response can take several minutes. Check the launcher terminal for progress.",
+            retry: "Reconnecting (attempt {{attempt}}). {{error}}",
         },
         error: {
             title: "Town replay could not start",
@@ -206,8 +211,14 @@ export default {
             hotLoadPending: "Agent config supports hot-loading; sync after Live returns to waiting",
             hotLoadReadyDescription: "After saving newly added or imported agents, they will sync to the current live session and join the next step.",
             hotLoadPendingDescription: "Live is currently processing a step, ask, intervene, or auto command. Save now, then sync after it returns to waiting.",
-            hotLoadSuccess: "Hot-loaded {{count}} agents. They will join the next step.",
-            hotLoadWarning: "Config saved. Live is not waiting, so restore it to waiting before hot-loading new agents.",
+            hotLoadSuccess: "New residents joining the next step: {{count}}.",
+            sync: {
+                blocked: "Config saved. Live sync is unconfirmed. The last session check showed “{{status}}”. Retry when the session is waiting.",
+                refresh: "Config saved. Added to the live session: {{count}}. Reload the replay to update this view.",
+                complete: "Config saved. There are no new resident IDs. Changes to existing residents take effect in a new run.",
+                retrySync: "Retry live sync",
+                retryRefresh: "Reload replay",
+            },
         },
         fields: {
             action: "Action",

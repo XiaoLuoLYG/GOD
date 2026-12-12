@@ -58,6 +58,7 @@ import {
     snapZoomToTileGrid,
     translateKnownStoredReplayText,
 } from './replayPure';
+import { responseDetail, syncResidents, type SyncReceipt } from './residentSync';
 import './style.css';
 
 const { Text, Title } = Typography;
@@ -1305,6 +1306,7 @@ const isReplayDatabaseNotReadyError = (error: unknown) => (
 async function ensureInitialLiveReplayFrame(
     liveBaseUrl: string | undefined,
     withLiveWorkspace: (path?: string) => string,
+    onFirstStep: () => void,
 ): Promise<LiveStatus | undefined> {
     if (!liveBaseUrl) {
         return undefined;
@@ -1314,6 +1316,7 @@ async function ensureInitialLiveReplayFrame(
         throw new Error(status.error || 'Live session failed before replay data was ready');
     }
     if (status.status === 'waiting' && status.step_count === 0) {
+        onFirstStep();
         return postJson<LiveStatus>(withLiveWorkspace('/run-step'), {
             tick: status.default_tick,
             initial_only: true,
@@ -2867,7 +2870,51 @@ function updateSelection(bridge: PhaserBridge) {
     }
 }
 
+type LoadingProgress = {
+    stage: 'startingLive' | 'firstStep' | 'readingMap' | 'readingFrames' | 'retry';
+    attempt?: number;
+    error?: string;
+};
+
+function ReplayLoading({ progress }: { progress?: LoadingProgress }) {
+    const { t } = useTranslation();
+    const [seconds, setSeconds] = useState(0);
+    useEffect(() => {
+        const start = Date.now();
+        const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000);
+        return () => window.clearInterval(timer);
+    }, []);
+    return (
+        <div className="pixel-replay-loading">
+            <Spin size="large" />
+            <Space direction="vertical" size={6} align="center">
+                <Text strong>{t('replay.pixel.loading.text')}</Text>
+                {progress && <Text>{t(`replay.pixel.loading.${progress.stage}`, { ...progress })}</Text>}
+                <Text type="secondary">{t('replay.pixel.loading.elapsed', { seconds })}</Text>
+                {seconds >= 60 && <Text>{t('replay.pixel.loading.slow')}</Text>}
+                <LanguageToggle size="small" />
+            </Space>
+        </div>
+    );
+}
+
 export default function PixelReplay() {
+    const { hypothesisId, experimentId } = useParams();
+    const [searchParams] = useSearchParams();
+    const session = {
+        hypothesisId: hypothesisId ?? DEFAULT_HYPOTHESIS_ID,
+        experimentId: experimentId ?? DEFAULT_EXPERIMENT_ID,
+        workspacePath: searchParams.get('workspace_path') ?? DEFAULT_WORKSPACE_PATH,
+    };
+    // Keep the editor, sync retries and in-flight results scoped to one experiment.
+    return <ReplaySession key={JSON.stringify(session)} {...session} />;
+}
+
+function ReplaySession({
+    hypothesisId: effectiveHypothesisId,
+    experimentId: effectiveExperimentId,
+    workspacePath,
+}: { hypothesisId: string; experimentId: string; workspacePath: string }) {
     const { t, i18n } = useTranslation();
     const currentLanguage = i18n.language;
     const translationRef = useRef(t);
@@ -2876,11 +2923,6 @@ export default function PixelReplay() {
     languageRef.current = currentLanguage;
     const [messageApi, messageContextHolder] = message.useMessage();
     const navigate = useNavigate();
-    const { hypothesisId, experimentId } = useParams();
-    const [searchParams] = useSearchParams();
-    const effectiveHypothesisId = hypothesisId ?? DEFAULT_HYPOTHESIS_ID;
-    const effectiveExperimentId = experimentId ?? DEFAULT_EXPERIMENT_ID;
-    const workspacePath = searchParams.get('workspace_path') ?? DEFAULT_WORKSPACE_PATH;
     const [info, setInfo] = useState<ReplayInfo | undefined>();
     const [timeline, setTimeline] = useState<TimelinePoint[]>([]);
     const [profiles, setProfiles] = useState<AgentProfile[]>([]);
@@ -2903,7 +2945,9 @@ export default function PixelReplay() {
     const [agentDetailOpen, setAgentDetailOpen] = useState(false);
     const [agentRuntimeById, setAgentRuntimeById] = useState<Record<number, AgentRuntimeState>>({});
     const [agentRuntimeLoadingId, setAgentRuntimeLoadingId] = useState<number | undefined>();
-    const [loadingDetail, setLoadingDetail] = useState<string | undefined>();
+    const [loadingDetail, setLoadingDetail] = useState<LoadingProgress>();
+    const [syncReceipt, setSyncReceipt] = useState<SyncReceipt>();
+    const [syncing, setSyncing] = useState(false);
 
     const replayBaseUrl = useMemo(() => {
         if (!effectiveHypothesisId || !effectiveExperimentId || !workspacePath) {
@@ -2944,6 +2988,37 @@ export default function PixelReplay() {
             setCurrentIndex(nextTimeline.length - 1);
         }
     }, [replayBaseUrl, withWorkspace]);
+
+    const syncAfterSave = async (retry?: SyncReceipt) => {
+        setSyncing(true);
+        try {
+            const result = await syncResidents(
+                async () => {
+                    if (!liveBaseUrl) return 'offline';
+                    const current = await fetchJson<LiveStatus>(withLiveWorkspace('/status'));
+                    setLiveStatus(current);
+                    return current.status;
+                },
+                async () => {
+                    const added = await postJson<{ added_agent_ids: number[]; status: LiveStatus }>(
+                        withLiveWorkspace('/sync-agents'),
+                    );
+                    setLiveStatus(added.status);
+                    return added.added_agent_ids.length;
+                },
+                () => refreshReplayData(true),
+                retry,
+            );
+            setSyncReceipt(result);
+            if (result.phase === 'complete' && result.count > 0) {
+                messageApi.success(t('replay.pixel.drawer.hotLoadSuccess', { count: result.count }));
+                setAgentBuilderOpen(false);
+                setSyncReceipt(undefined);
+            }
+        } finally {
+            setSyncing(false);
+        }
+    };
 
     const exportExperimentPack = useCallback(async () => {
         try {
@@ -2993,13 +3068,17 @@ export default function PixelReplay() {
                         let liveStartupError: unknown;
                         if (liveBaseUrl) {
                             try {
-                                setLoadingDetail(translationRef.current('replay.pixel.loading.startingLive'));
-                                loadedLiveStatus = await ensureInitialLiveReplayFrame(liveBaseUrl, withLiveWorkspace);
+                                setLoadingDetail({ stage: 'startingLive' });
+                                loadedLiveStatus = await ensureInitialLiveReplayFrame(liveBaseUrl, withLiveWorkspace, () => {
+                                    if (!cancelled) setLoadingDetail({ stage: 'firstStep' });
+                                });
                             } catch (err) {
                                 liveStartupError = err;
                                 console.info('Live session unavailable while preparing replay data.', err);
                             }
                         }
+                        if (cancelled) throw new Error('Replay loading cancelled');
+                        setLoadingDetail({ stage: 'readingMap' });
                         let mapInfo: ReplayMapInfo;
                         let initialProfiles: AgentProfile[];
                         try {
@@ -3019,15 +3098,14 @@ export default function PixelReplay() {
                             translationRef.current,
                             languageRef.current,
                         );
+                        if (cancelled) throw new Error('Replay loading cancelled');
+                        setLoadingDetail({ stage: 'readingFrames' });
                         await refreshReplayData(true);
                         return { nextMap: loadedMap, nextLiveStatus: loadedLiveStatus };
                     },
                     (err, attempt) => {
                         if (!cancelled) {
-                            setLoadingDetail(translationRef.current('replay.pixel.loading.retry', {
-                                attempt,
-                                error: toErrorMessage(err),
-                            }));
+                            setLoadingDetail({ stage: 'retry', attempt, error: responseDetail(err) });
                         }
                     },
                     () => cancelled,
@@ -3532,15 +3610,7 @@ export default function PixelReplay() {
     );
 
     if (shouldShowInitialReplayLoader(loading, Boolean(frame))) {
-        return (
-            <div className="pixel-replay-loading">
-                <Spin size="large" />
-                <Space direction="vertical" size={4} align="center">
-                    <Text>{t('replay.pixel.loading.text')}</Text>
-                    {loadingDetail && <Text type="secondary">{loadingDetail}</Text>}
-                </Space>
-            </div>
-        );
+        return <ReplayLoading progress={loadingDetail} />;
     }
 
     if (error) {
@@ -4011,7 +4081,26 @@ export default function PixelReplay() {
                 width="min(1180px, 96vw)"
                 destroyOnHidden
             >
-                {liveStatus && liveStatus.status !== 'stopped' && liveStatus.status !== 'failed' && (
+                {syncReceipt && (
+                    <Alert
+                        type={syncReceipt.phase === 'complete' ? 'info' : 'warning'}
+                        showIcon
+                        message={t(`replay.pixel.drawer.sync.${syncReceipt.phase}`, {
+                            status: t(`replay.pixel.status.${syncReceipt.status}`),
+                            count: syncReceipt.count,
+                        })}
+                        description={syncReceipt.detail}
+                        action={syncReceipt.phase !== 'complete' && (
+                            <Button loading={syncing} onClick={() => void syncAfterSave(syncReceipt)}>
+                                {t(syncReceipt.phase === 'refresh'
+                                    ? 'replay.pixel.drawer.sync.retryRefresh'
+                                    : 'replay.pixel.drawer.sync.retrySync')}
+                            </Button>
+                        )}
+                        style={{ marginBottom: 12 }}
+                    />
+                )}
+                {!syncReceipt && liveStatus && liveStatus.status !== 'stopped' && liveStatus.status !== 'failed' && (
                     <Alert
                         type={liveStatus.status === 'waiting' ? 'success' : 'info'}
                         showIcon
@@ -4024,41 +4113,17 @@ export default function PixelReplay() {
                         style={{ marginBottom: 12 }}
                     />
                 )}
-                <AgentBuilderPanel
-                    embedded
-                    autoLoad
-                    autoSaveOnAgentSave
-                    initialWorkspacePath={workspacePath}
-                    initialHypothesisId={effectiveHypothesisId}
-                    initialExperimentId={effectiveExperimentId}
-                    onSaved={async () => {
-                        try {
-                            if (liveBaseUrl && liveStatus?.status === 'waiting') {
-                                try {
-                                    const result = await postJson<{
-                                        added_agent_ids: number[];
-                                        status: LiveStatus;
-                                    }>(withLiveWorkspace('/sync-agents'));
-                                    setLiveStatus(result.status);
-                                    if (result.added_agent_ids.length > 0) {
-                                        messageApi.success(t('replay.pixel.drawer.hotLoadSuccess', { count: result.added_agent_ids.length }));
-                                    }
-                                } catch (error) {
-                                    messageApi.warning(t('replay.pixel.drawer.hotLoadWarning'));
-                                    console.error(error);
-                                }
-                            } else if (liveStatus && liveStatus.status !== 'waiting') {
-                                messageApi.warning(t('replay.pixel.drawer.hotLoadWarning'));
-                            }
-                            await refreshReplayData(true);
-                        } catch (error) {
-                            messageApi.warning(t('replay.pixel.drawer.hotLoadWarning'));
-                            console.error(error);
-                        } finally {
-                            setAgentBuilderOpen(false);
-                        }
-                    }}
-                />
+                <Spin spinning={syncing}>
+                    <AgentBuilderPanel
+                        embedded
+                        autoLoad
+                        autoSaveOnAgentSave
+                        initialWorkspacePath={workspacePath}
+                        initialHypothesisId={effectiveHypothesisId}
+                        initialExperimentId={effectiveExperimentId}
+                        onSaved={() => syncAfterSave()}
+                    />
+                </Spin>
             </Drawer>
         </div>
     );
