@@ -38,8 +38,7 @@ jobs:
       - name: Build public pages
         run: |
           set -euo pipefail
-          mkdir -p _site
-          cp -R docs/site/. _site/
+          python scripts/preview.py --build _site
           sphinx-build -W -b html docs/developer _site/developer
 
       - name: Validate public pages

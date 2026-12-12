@@ -34,6 +34,8 @@ That installs Python and Node dependencies, brings up the full stack, creates a
 live session, and runs the first step so the control room opens on a populated
 town. From there, edit and reload.
 
+For the public site, run `python3 scripts/preview.py` from the repository root. Build into a new directory with `python3 scripts/preview.py --build _site` and check the replay frames and maps with `node scripts/validate-public-site.mjs _site`. The build reuses the built-in maps. Review the recordings before updating their artwork digests in the script.
+
 Useful day-to-day commands:
 
 ```bash

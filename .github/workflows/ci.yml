@@ -166,6 +166,10 @@ jobs:
         with:
           python-version: "3.11"
       - uses: astral-sh/setup-uv@v7
+      - name: Build and check both offline replays
+        run: |
+          python scripts/preview.py --build _site
+          node scripts/validate-public-site.mjs _site
       - run: python scripts/test_god_runtime.py
       - run: python scripts/test_god_launcher.py
 

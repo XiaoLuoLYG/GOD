@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 
@@ -201,9 +203,22 @@ async function validateReplay(base, entry) {
     return errors;
   }
 
-  const firstFrame = timeline[0]?.frame_url;
-  if (firstFrame && !(await checkExists(base, `public-data/replays/${slug}/${firstFrame}`))) {
-    errors.push(`${timelinePath}: missing first frame ${firstFrame}`);
+  const root = `public-data/replays/${slug}`;
+  const map = JSON.parse(await readText(base, `${root}/map/map.json`));
+  const tiled = JSON.parse(await readText(base, `${root}/map/${map.tiled_map_url}`));
+  if (!tiled.tilesets?.length || tiled.tilesets.length !== map.tilesets?.length) {
+    errors.push(`${root}: missing or inconsistent tilesets`);
+  }
+  for (const [index, tile] of (tiled.tilesets || []).entries()) {
+    if (!tile.image || tile.image !== map.tilesets?.[index]?.image_url ||
+        !(await checkExists(base, `${root}/map/${tile.image}`))) {
+      errors.push(`${root}: missing or inconsistent tileset ${index}`);
+    }
+  }
+  for (const { step, frame_url } of timeline) {
+    if (!frame_url || !(await checkExists(base, `${root}/${frame_url}`))) {
+      errors.push(`${timelinePath}: missing frame for step ${step}`);
+    }
   }
 
   return errors;
@@ -216,7 +231,20 @@ async function main() {
     return;
   }
 
-  const base = arg;
+  if (path.resolve(arg) !== path.resolve(DEFAULT_BASE)) return validate(arg);
+
+  // A source checkout shares replay art with the live maps. Materialize it before checking.
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "god-site-"));
+  try {
+    const site = path.join(temp, "site");
+    execFileSync(process.platform === "win32" ? "python" : "python3", ["scripts/preview.py", "--build", site]);
+    await validate(site);
+  } finally {
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+}
+
+async function validate(base) {
   const catalog = parseCatalog(await readText(base, "data/catalog.js"));
   const allErrors = [];
   const experiments = JSON.parse(await readText(base, "public-data/experiments/index.json"));
