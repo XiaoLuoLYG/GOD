@@ -36,14 +36,7 @@
     )
 """
 
-from agentsociety2.skills import (
-    literature,
-    experiment,
-    hypothesis,
-    web_research,
-    paper,
-    analysis,
-)
+from importlib import import_module
 
 __all__ = [
     "literature",
@@ -53,3 +46,10 @@ __all__ = [
     "paper",
     "analysis",
 ]
+
+
+def __getattr__(name: str):
+    """Load research skills on demand so ordinary experiments do not require report tooling."""
+    if name in __all__:
+        return import_module(f".{name}", __name__)
+    raise AttributeError(name)

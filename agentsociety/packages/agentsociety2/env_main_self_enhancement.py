@@ -14,7 +14,15 @@ import re
 import glob
 from datetime import datetime
 from typing import Dict
-import pandas as pd
+try:
+    import pandas as pd
+except ModuleNotFoundError as exc:
+    if exc.name != "pandas":
+        raise
+    raise ModuleNotFoundError(
+        "The self-enhancement example requires the analysis extra. In agentsociety/ run "
+        "'uv sync --inexact --package agentsociety2 --extra analysis'."
+    ) from exc
 from dotenv import load_dotenv
 
 load_dotenv()

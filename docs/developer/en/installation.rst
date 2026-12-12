@@ -61,6 +61,24 @@ If you already know the dependencies are ready and want to skip setup checks dur
 
    GOD_SKIP_SETUP=1 ./scripts/god.sh start
 
+Optional research dependencies
+------------------------------
+
+The launcher installs the control room without notebooks, documentation tools, model training or
+statistical report packages. Both built-in experiments run with the default installation.
+
+Run the command you need from ``agentsociety/`` in any shell. The first adds report generation
+and plotting. The second adds PyTorch and the other packages for training and loading feed
+recommenders. Rule-based feeds work without either extra.
+
+.. code-block:: bash
+
+   uv sync --locked --no-dev --inexact --package agentsociety2 --extra analysis
+   uv sync --locked --no-dev --inexact --package agentsociety2 --extra recommendation
+
+These commands preserve existing extras. An exact sync without the matching extras can remove
+them. Use ``uv run --locked pytest -q packages/agentsociety2/tests`` for development tests.
+
 Local-only files
 ----------------
 

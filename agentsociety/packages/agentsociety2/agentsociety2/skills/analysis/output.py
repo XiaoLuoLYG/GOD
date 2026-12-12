@@ -12,7 +12,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-import pandas as pd
+try:
+    import pandas as pd
+except ModuleNotFoundError as exc:
+    if exc.name != "pandas":
+        raise
+    raise ModuleNotFoundError(
+        "Report generation requires the analysis extra. In agentsociety/ run "
+        "'uv sync --inexact --package agentsociety2 --extra analysis'."
+    ) from exc
 from pydantic import BaseModel
 
 from agentsociety2.logger import get_logger

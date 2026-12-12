@@ -60,6 +60,22 @@ Windows PowerShell 使用：
 
    GOD_SKIP_SETUP=1 ./scripts/god.sh start
 
+按需安装研究工具
+----------------
+
+默认安装即可运行两个内置实验。启动器会跳过笔记本、文档工具、模型训练和统计报告依赖。
+
+需要报告与绘图功能时，在 ``agentsociety/`` 目录执行第一条命令。
+训练或加载推荐模型时执行第二条，安装 PyTorch 等依赖。普通规则推荐可直接使用。
+
+.. code-block:: bash
+
+   uv sync --locked --no-dev --inexact --package agentsociety2 --extra analysis
+   uv sync --locked --no-dev --inexact --package agentsociety2 --extra recommendation
+
+以上命令会保留已经安装的扩展。单独执行精确同步时需要同时指定想保留的扩展。
+开发测试可使用 ``uv run --locked pytest -q packages/agentsociety2/tests``。
+
 本地文件边界
 ------------
 

@@ -130,6 +130,23 @@ jobs:
           enable-cache: true
           cache-dependency-glob: agentsociety/uv.lock
 
+      - name: Verify the first-run environment without developer or training packages
+        shell: bash
+        env:
+          PYTHON_DOTENV_DISABLED: '1'
+          LITELLM_LOCAL_MODEL_COST_MAP: 'true'
+        run: |
+          uv sync --locked --no-dev
+          uv run --locked --no-dev python - <<'PY'
+          from importlib.util import find_spec
+          from agentsociety2.backend.app import app
+          from agentsociety2.skills import experiment
+
+          for name in ("torch", "ydata_profiling", "ipykernel", "sphinx"):
+              assert find_spec(name) is None, f"Unexpected first-run dependency: {name}"
+          PY
+          uv run --locked --no-dev agentsociety --help
+
       - name: Run the backend test suite
         env:
           PYTHON_DOTENV_DISABLED: '1'
