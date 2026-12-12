@@ -26,6 +26,7 @@ test('Kev renders real receipts and previews a threshold without sending anythin
   page.on('request', req => requests.push(req.url()))
   await page.goto(url + '?lang=zh')
   await page.locator('#cases button').first().waitFor()
+  assert.equal(await page.locator('#meet').getAttribute('href'), 'meet.html?lang=zh')
   const local = page.frameLocator('#local')
   await local.locator('#notice').waitFor()
   await local.getByRole('button', { name: '取消' }).click()
@@ -110,5 +111,42 @@ test('Kev renders real receipts and previews a threshold without sending anythin
     ['原来定在图书馆，现在改去市场。', 'venue'],
     ['No parking available.', 'venue'],
   ]) assert.equal(await offline.evaluate(text => predict(text), message), expected, message)
+  assert.deepEqual(errors, [])
+})
+
+test('Kev compares attendance without a connection and saves the selected hours', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true, viewport: { width: 320, height: 740 } })
+  page.setDefaultTimeout(6000)
+  const errors = []
+  page.on('pageerror', err => errors.push(err.message))
+  page.on('request', req => { if (/^https?:/.test(req.url())) errors.push(req.url()) })
+  const file = join(__dirname, '../docs/site/replays/kev/meet.html')
+  await page.goto(pathToFileURL(file).href + '?lang=zh')
+  assert.equal(await page.locator('select').count(), 3)
+  assert.equal(await page.locator('#p0-0 b').innerText(), '报名到场')
+  const time = page.locator('#slot0')
+  // A slot ending at noon is feasible. A slot overlapping the afternoon is not.
+  await time.press('ArrowRight')
+  assert.equal(await page.locator('#p0-0 b').innerText(), '报名到场')
+  await time.press('ArrowRight')
+  assert.equal(await page.locator('#p0-0 b').innerText(), '这次不参加')
+  await page.locator('select').first().selectOption('0')
+  assert.equal(await page.locator('#p0-0 b').innerText(), '报名到场')
+  await page.locator('#lang').click()
+  assert.equal(await page.locator('#p0-0 b').innerText(), 'Attend in person')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+  const download = page.waitForEvent('download')
+  await page.locator('#save').click()
+  const saved = await download
+  const path = (await saved.path()) + '.html'
+  await saved.saveAs(path)
+  await page.goto(pathToFileURL(path).href)
+  assert.equal(await time.inputValue(), '11')
+  assert.equal(await page.locator('select').first().inputValue(), '0')
+  await page.locator('#reset').click()
+  assert.equal(await time.inputValue(), '9')
+  assert.equal(await page.locator('select').first().inputValue(), '2')
   assert.deepEqual(errors, [])
 })

@@ -51,9 +51,14 @@ jobs:
           source = ''.join(json.loads(notebook.read_text(encoding='utf-8'))['cells'][1]['source'])
           other = Path("deploy/kev/compare.ipynb")
           compare = "".join(json.loads(other.read_text(encoding="utf-8"))["cells"][1]["source"])
+          profile = {"event":"The neighborhood photo exhibit “Then & Now” needs help. Greet visitors on site or add captions the next day.","person_1":"Sam likes guiding visitors and does not enjoy writing.","person_2":"Jo likes working on photo captions from home and avoids crowded spaces.","person_3":"Lee prefers to meet visitors in person but could also write captions.","attend":"Welcome visitors","alternative":"Write captions later","decline":"Pass this time"}
+          for key, value in profile.items():
+              original = next(line for line in compare.splitlines() if line.startswith(key + " = "))
+              assert "#@param" in original
+              compare = compare.replace(original, key + " = " + repr(value))
+          compare = compare.replace('"--branch", "main"', '"--branch", "luoyige/kev-role-comparison"')
           target = Path(os.environ["RUNNER_TEMP"]) / "notebook"
           target.mkdir()
-          (target / "GOD").symlink_to(Path.cwd(), target_is_directory=True)
           os.chdir(target)
           scope = {}
           exec(compile(compare, str(other), "exec"), scope)
@@ -66,11 +71,12 @@ jobs:
               for busy, pair in enumerate(row):
                   assert len(pair) == 2 and all(busy <= i < len(trial["options"]) for i in pair)
           print("Selections:", trial["answers"])
+          assert trial["event"] == profile["event"] and trial["residents"] == [profile["person_" + m] for m in "123"]
           export = Path("GOD-Kev-Meet.html").read_text(encoding="utf-8")
           payload = export.split('<script id="case" type="application/json">')[1].split("</script>")[0]
-          assert json.loads(payload) == trial
+          assert json.loads(payload) == trial and "小齐" not in export and "49006061063" not in export
           PY
-          cp .god/kev/kev-model.json "$RUNNER_TEMP/notebook/"
+          cp "$RUNNER_TEMP/notebook/GOD/.god/kev/kev-model.json" "$RUNNER_TEMP/notebook/"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

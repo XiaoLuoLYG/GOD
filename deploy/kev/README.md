@@ -4,6 +4,30 @@
 
 Type a book club notice to see Lin’s estimated response. Save the single HTML file to use it offline. The eight replays show real runs of the full model. For new simulations, edit the Colab form and press ▶ on a CPU runtime. It requires sign-in and downloads the model to the runtime. You can also run the Linux command below. Use fictional messages. No model API key is needed.
 
+## 换个时间，谁会来？
+
+[比较三个志愿者的选择](https://xiaoluolyg.github.io/GOD/replays/kev/meet.html?lang=zh) · [English](https://xiaoluolyg.github.io/GOD/replays/kev/meet.html?lang=en) · [自己设计活动](https://colab.research.google.com/github/XiaoLuoLYG/GOD/blob/main/deploy/kev/compare.ipynb)
+
+把 A 拖到中午 12 点，观察小齐的选择。再把他的忙碌时段改成“全天有空”。点“保存离线版”会把两个时间和每个人的忙碌时段一起存下来。浏览器只做同一天两小时活动的冲突判断。早上和下午有空时使用同一个结果，模型没有分别学习时段偏好。
+
+[实测记录](https://github.com/XiaoLuoLYG/GOD/actions/runs/49006061063)里，每位志愿者分别在有空和冲突时做选择。冲突时先去掉需要到场的第一项。每种情况将可用选项正序、倒序各问一次，答案不同就标为不确定。三位志愿者共 12 次 Kev 请求。两次一致仍可能不符合人物设定。
+
+在 Colab 填活动、三位志愿者和三种选择，运行后打开 `GOD-Kev-Meet.html`。页面会包含输入和模拟结果，分享前请检查。Linux 用户也可在下方相同的 CPU 环境运行。
+
+```sh
+python3 deploy/kev/try.py --compare event.json --output choices.json --page meet.html
+```
+
+`event.json` accepts one event, 1–8 residents and 3–6 actions. Only the first requires attendance. Each resident sees one invitation and their own profile. Choices are checked in both orders. The exported page switches between the two measured states locally, so moving a free slot to another free slot preserves the same answer. The results are simulated preferences.
+
+```json
+{
+  "event": "Help at a neighborhood book swap, or compile a reading list afterwards.",
+  "residents": ["Sam enjoys meeting readers.", "Lee prefers working from home."],
+  "options": ["Welcome readers in person", "Compile a list later", "Decline"]
+}
+```
+
 ## 先在浏览器里试
 
 输入“三点在图书馆见”，再改成“图书馆那场取消了”。这里假定小林已经读到了你的消息。页面用一个根据 Kev 决策训练的小分类器估计他会不会出发。支持图书馆、市场和公园的简短中英文通知。另存[单文件版](../../docs/site/replays/kev/try.html)后，断网也能用。复杂改口、时间先后和多个地点容易误判。
