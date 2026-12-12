@@ -28,37 +28,40 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      GOD_KEV_URL: http://127.0.0.1:8009/v1/systemone
-      SCENE: quick_experiments/hypothesis_kev_reading_club/experiment_1
-      LITELLM_LOCAL_MODEL_COST_MAP: 'true'
-      PYTHON_DOTENV_DISABLED: '1'
-      UV_NO_CACHE: '1'
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v7
         with:
+          version: "0.13.15"
           enable-cache: false
-          python-version: '3.11'
-      - name: Start Kev 0.8B on the runner CPU
-        run: docker compose -f deploy/kev/compose.yaml up --build -d
-      - name: Install the GOD runtime
-        working-directory: agentsociety
-        run: |
-          uv sync --locked --no-dev --python 3.11
-      - name: Check the loaded checkpoint
-        run: |
-          curl --fail --retry 60 --retry-all-errors --retry-delay 5 http://127.0.0.1:8009/v1/models -o "$RUNNER_TEMP/kev-model.json"
-          jq -e 'any(.models[]; .run == "jaredpalmer/kev-0.8b@v1.0" and .device == "cpu")' "$RUNNER_TEMP/kev-model.json"
-      - name: Run five turns in GOD
-        working-directory: agentsociety
+      - name: Run Kev-0.8B and GOD on this CPU
         env:
           CLUB_NOTICE: ${{ inputs.notice }}
           CLUB_GOAL: ${{ inputs.goal }}
         run: |
           args=()
           if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then args+=(--suite); fi
-          .venv/bin/python "$SCENE/run.py" "${args[@]}" --output "$RUNNER_TEMP/kev-decisions.json"
+          python3 deploy/kev/try.py "${args[@]}" --output "$RUNNER_TEMP/kev-decisions.json"
+          cp .god/kev/kev-model.json "$RUNNER_TEMP/kev-model.json"
+      - name: Exercise the notebook cell against this checkout
+        if: github.event_name == 'push'
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          notebook = Path('deploy/kev/club.ipynb')
+          source = ''.join(json.loads(notebook.read_text())['cells'][1]['source'])
+          target = Path(os.environ["RUNNER_TEMP"]) / "notebook"
+          target.mkdir()
+          (target / "GOD").symlink_to(Path.cwd(), target_is_directory=True)
+          os.chdir(target)
+          exec(compile(source, str(notebook), 'exec'), {})
+          report = json.loads(Path("kev-decisions.json").read_text())["custom"]
+          assert report["requests"]["errors"] == 0 and report["survey_requests"] == 4
+          assert report["delivered_messages"][-1]["to"] == 3 and not report["started_trips"]
+          PY
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -66,8 +69,3 @@ jobs:
           path: |
             ${{ runner.temp }}/kev-model.json
             ${{ runner.temp }}/kev-decisions.json
-      - name: Collect startup logs and stop this integration service
-        if: always()
-        run: |
-          docker compose -f deploy/kev/compose.yaml logs --tail 30
-          docker compose -f deploy/kev/compose.yaml down --volumes

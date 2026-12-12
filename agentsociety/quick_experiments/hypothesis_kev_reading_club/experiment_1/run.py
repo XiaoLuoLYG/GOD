@@ -44,7 +44,7 @@ def run(notice="", goal="", threshold=0.5, *, away=False):
                 "threshold": threshold, **report(root / "run")}
 
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--notice", default=os.getenv("CLUB_NOTICE", ""))
     parser.add_argument("--goal", default=os.getenv("CLUB_GOAL", ""))
@@ -54,6 +54,11 @@ def main():
     args = parser.parse_args()
     if len(args.notice) > 300 or len(args.goal) > 300 or not 0 <= args.threshold <= 1:
         parser.error("Use at most 300 characters per field and a threshold between 0 and 1.")
+    return args
+
+
+def main():
+    args = parse_args()
     if args.suite:
         results = {name: run(text) for name, text in NOTICES.items()}
         results["away"] = run(away=True)
