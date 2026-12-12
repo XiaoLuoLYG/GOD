@@ -412,6 +412,7 @@ export default function SetupPage() {
     const [currentStep, setCurrentStep] = useState(restoredPendingLaunch ? 1 : 0);
     const [draft, setDraft] = useState<DraftPayload | null>(null);
     const [loadingStatus, setLoadingStatus] = useState(true);
+    const latestStatusRequest = useRef(0);
     const [savingModel, setSavingModel] = useState(false);
     const [codexStatus, setCodexStatus] = useState<CodexStatus | null>(null);
     const [checkingCodex, setCheckingCodex] = useState(false);
@@ -438,6 +439,8 @@ export default function SetupPage() {
     const requestedMapId = String(searchParams.get('map_id') || '').trim();
     const [agentInitialValues, setAgentInitialValues] = useState<AgentFormValues | null>(null);
     const [modelForm] = Form.useForm<ModelForm>();
+    const modelBusy = loadingStatus || testingConnection || savingModel;
+    const saveDisabled = !!launchPending || modelBusy || !status;
     const selectedRuntime = Form.useWatch('GOD_AGENT_BACKEND', modelForm);
     const hideConfiguredServiceSettings = selectedRuntime === 'codex'
         && status?.model_config.GOD_LLM_API_KEY?.configured
@@ -501,9 +504,12 @@ export default function SetupPage() {
     const draftJsonHasErrors = Boolean(contextJsonError || stepsJsonError);
 
     const loadStatus = async (): Promise<SetupStatus | null> => {
+        // Reloading and returning from a failed launch can request status at the same time.
+        const request = ++latestStatusRequest.current;
         setLoadingStatus(true);
         try {
             const payload = await fetchJson<SetupStatus>('/api/v1/god/setup/status');
+            if (request !== latestStatusRequest.current) return null;
             setStatus(payload);
             setCodexStatus(payload.codex_status || null);
             setConnectionResult(null);
@@ -535,10 +541,12 @@ export default function SetupPage() {
             void loadLatestDraft(false, requestedMapExists);
             return payload;
         } catch (error) {
-            messageApi.error(copy('messages.loadStatusFailed', { error: errorText(error) }));
+            if (request === latestStatusRequest.current) {
+                messageApi.error(copy('messages.loadStatusFailed', { error: errorText(error) }));
+            }
             return null;
         } finally {
-            setLoadingStatus(false);
+            if (request === latestStatusRequest.current) setLoadingStatus(false);
         }
     };
 
@@ -1225,7 +1233,7 @@ export default function SetupPage() {
                 )}
                 style={{ marginBottom: 18 }}
             />
-            <Form form={modelForm} layout="vertical" disabled={testingConnection} onValuesChange={() => setConnectionResult(null)}>
+            <Form form={modelForm} layout="vertical" disabled={modelBusy} onValuesChange={() => setConnectionResult(null)}>
                 <Form.Item
                     name="GOD_AGENT_BACKEND"
                     label={copy('model.residentRuntime')}
@@ -1358,15 +1366,15 @@ export default function SetupPage() {
                 />
             )}
             <Space wrap>
-                <Button icon={<ApiOutlined />} loading={testingConnection} disabled={savingModel || !status} onClick={() => void testConnection()}>
+                <Button icon={<ApiOutlined />} loading={testingConnection} disabled={modelBusy || !status} onClick={() => void testConnection()}>
                     {copy('model.testConnection')}
                 </Button>
                 {status?.setup_mode && status.can_resume_current && (
-                    <Button type="primary" loading={savingModel} disabled={!!launchPending || testingConnection || !status} onClick={() => void saveModelConfig(true)}>
+                    <Button type="primary" loading={savingModel} disabled={saveDisabled} onClick={() => void saveModelConfig(true)}>
                         {copy('model.resumeCurrent')}
                     </Button>
                 )}
-                <Button icon={<SaveOutlined />} loading={savingModel} disabled={!!launchPending || testingConnection || !status} onClick={() => void saveModelConfig()}>
+                <Button icon={<SaveOutlined />} loading={savingModel} disabled={saveDisabled} onClick={() => void saveModelConfig()}>
                     {copy('model.save')}
                 </Button>
                 {status && (
@@ -2006,7 +2014,7 @@ export default function SetupPage() {
                                 {copy('header.openCurrent')}
                             </Button>
                         )}
-                        <Button onClick={loadStatus} loading={loadingStatus} disabled={testingConnection}>{copy('header.refreshStatus')}</Button>
+                        <Button onClick={loadStatus} loading={loadingStatus} disabled={modelBusy}>{copy('header.refreshStatus')}</Button>
                     </Space>
                 </div>
                 <Card className="setup-step-card" variant="borderless">
