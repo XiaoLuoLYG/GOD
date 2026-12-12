@@ -357,6 +357,21 @@ function Stop-RuntimeInstance {
                 owned.wait(timeout=10)
                 assert listener.poll() is None
 
+            # The launcher must report a dead service immediately, even if it dies after the first two seconds.
+            broken = fixture / "broken"
+            broken.mkdir()
+            (broken / "pyproject.toml").write_text('[project]\nname="broken"\nversion="0.1"\nrequires-python=">=3.11"\n')
+            subprocess.run(["uv", "lock"], cwd=broken, check=True, timeout=60)
+            module = broken / "agentsociety2/backend"
+            module.mkdir(parents=True)
+            (module / "run.py").write_text("import time\ntime.sleep(3)\nraise SystemExit(9)\n")
+            env["BACKEND_ROOT"] = str(broken)
+            failed = run("configure")
+            output = failed.stdout + failed.stderr
+            assert failed.returncode != 0 and "exited during startup" in output, output
+            assert "backend.log" in output, output
+            assert listener.poll() is None
+
             # Session preparation runs before the backend connection. Keep that connection local and occupied.
             ports["GOD_BACKEND_PORT"] = str(frontend_port)
             env_file.write_text("".join(f"{name}={port}\n" for name, port in ports.items()), encoding="utf-8")

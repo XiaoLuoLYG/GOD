@@ -545,11 +545,16 @@ function Wait-ForPort {
     [string]$PidFile,
     [string]$Setting
   )
+  $serviceId = [int](Get-Content -LiteralPath $PidFile -Raw)
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   while ((Get-Date) -lt $deadline) {
     if (Test-ServicePort $Port $PidFile $Setting) {
       Write-GodLog "$Label ready on port $Port"
       return
+    }
+    if (-not (Get-Process -Id $serviceId -ErrorAction SilentlyContinue)) {
+      $log = Join-Path $script:LogDir ([IO.Path]::GetFileNameWithoutExtension($PidFile) + ".log")
+      Stop-God "$Label exited during startup. See $log"
     }
     Start-Sleep -Seconds 1
   }
@@ -1099,7 +1104,6 @@ function Setup-Dependencies {
     $RuntimeRequired = $selected -and (Test-ExperimentRequiresRuntime)
   }
 
-  $uv = Get-ToolPath @("uv")
   $node = Get-ToolPath @("node.exe", "node")
   $installFrontend = Join-PathMany $script:RootDir "scripts" "god_frontend_deps.mjs"
 
@@ -1108,10 +1112,11 @@ function Setup-Dependencies {
   $backendFrontend = Join-Path $script:BackendRoot "frontend"
   Invoke-CheckedCommand -FilePath $node -Arguments @($installFrontend, "control-room") -WorkingDirectory $backendFrontend
 
-  if (-not $RuntimeRequired) {
-    return
-  }
+  if ($RuntimeRequired) { Install-RuntimeDependencies }
+}
 
+function Install-RuntimeDependencies {
+  $uv = Get-ToolPath @("uv")
   if ($script:RuntimeRoot -eq $script:ManagedRuntime) {
     $install = @("run", "--no-sync", "--managed-python", "python", (Join-Path $PSScriptRoot "god_runtime.py"), "--sync")
     Invoke-CheckedCommand -FilePath $uv -Arguments $install -WorkingDirectory $script:BackendRoot
@@ -1121,6 +1126,8 @@ function Setup-Dependencies {
   }
 
   if ($script:RuntimeMode -ne "dev") { return }
+  $node = Get-ToolPath @("node.exe", "node")
+  $installFrontend = Join-PathMany $script:RootDir "scripts" "god_frontend_deps.mjs"
   $runtimeFrontend = Join-PathMany $script:RuntimeRoot "jiuwenswarm" "channels" "web" "frontend"
   Invoke-CheckedCommand -FilePath $node -Arguments @($installFrontend, "runtime UI") -WorkingDirectory $runtimeFrontend
 }
@@ -1352,6 +1359,17 @@ function Wait-ForStartRequest {
     }
     if (Test-Path $script:StartRequestFile) {
       Receive-StartRequest
+      # Keep Setup running during downloads so it can offer a retry on failure.
+      if ((Get-EnvValue "GOD_SKIP_SETUP" "0") -ne "1" -and (Test-ExperimentRequiresRuntime)) {
+        try {
+          Install-RuntimeDependencies
+        } catch {
+          Move-Item -LiteralPath "$($script:StartRequestFile).consumed" -Destination "$($script:StartRequestFile).failed" -Force
+          Write-GodDiagnostic $_.Exception.Message
+          Write-GodLog "Runtime setup failed. Retry or choose another backend in the setup wizard."
+          continue
+        }
+      }
       return
     }
     Start-Sleep -Seconds 2
@@ -1379,11 +1397,7 @@ function Start-WithSetupIfNeeded {
   }
 
   Write-GodLog "No complete experiment configuration found; starting setup wizard first"
-  Start-SetupServices
-  Wait-ForStartRequest
-  Remove-ProcessEnv "GOD_SETUP_MODE"
-  Stop-ControlServices
-  Start-All
+  Configure-Experiment
 }
 
 function Configure-Experiment {
@@ -1392,7 +1406,7 @@ function Configure-Experiment {
   Wait-ForStartRequest
   Remove-ProcessEnv "GOD_SETUP_MODE"
   Stop-ControlServices
-  Start-All
+  Start-All -FromWizard
 }
 
 function New-LiveSession {
@@ -1418,13 +1432,14 @@ function New-LiveSession {
 }
 
 function Start-All {
+  param([switch]$FromWizard)
   Load-Env
   Require-CurrentExperimentConfig
   Ensure-EnvFile
   Confirm-ControlPorts -ReuseServices
   Ensure-Prerequisites
   $runtimeRequired = Test-ExperimentRequiresRuntime
-  Setup-Dependencies -RuntimeRequired $runtimeRequired
+  if (-not $FromWizard) { Setup-Dependencies -RuntimeRequired $runtimeRequired }
   Prepare-Experiment -RuntimeRequired $runtimeRequired
   if ($runtimeRequired) {
     Start-Runtime
