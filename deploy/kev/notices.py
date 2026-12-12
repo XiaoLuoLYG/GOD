@@ -144,7 +144,7 @@ async def label(training=False):
     from agentsociety2.agent.brains.base import SkillChoiceRequest
     from agentsociety2.agent.brains.kev import KevBrain
 
-    profile = json.loads((SCENE / "init/init_config.json").read_text())["agents"][2]["kwargs"]["profile"]
+    profile = json.loads((SCENE / "init/init_config.json").read_text(encoding='utf-8'))["agents"][2]["kwargs"]["profile"]
     observed = {"location_id": "cafe", "location": "霍布斯咖啡馆", "action": "等待",
                 "nearby_agents": [{"agent_id": 1, "name": "阿宁"}, {"agent_id": 2, "name": "小周"}],
                 "known_locations": [{"id": k, "name": cn, "aliases": [short, en[4:]]} for k, cn, short, en in PLACES]}

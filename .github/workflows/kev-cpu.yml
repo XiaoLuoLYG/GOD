@@ -58,13 +58,13 @@ jobs:
           import json, os
           from pathlib import Path
           notebook = Path('deploy/kev/club.ipynb')
-          source = ''.join(json.loads(notebook.read_text())['cells'][1]['source'])
+          source = ''.join(json.loads(notebook.read_text(encoding='utf-8'))['cells'][1]['source'])
           target = Path(os.environ["RUNNER_TEMP"]) / "notebook"
           target.mkdir()
           (target / "GOD").symlink_to(Path.cwd(), target_is_directory=True)
           os.chdir(target)
           exec(compile(source, str(notebook), 'exec'), {})
-          report = json.loads(Path("kev-decisions.json").read_text())["custom"]
+          report = json.loads(Path("kev-decisions.json").read_text(encoding='utf-8'))["custom"]
           assert report["requests"]["errors"] == 0 and report["survey_requests"] == 4
           assert report["delivered_messages"][-1]["to"] == 3 and not report["started_trips"]
           PY

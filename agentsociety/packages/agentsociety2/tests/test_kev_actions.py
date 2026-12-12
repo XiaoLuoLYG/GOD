@@ -46,7 +46,7 @@ def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path,
     monkeypatch.setattr(kev, "post_json", choose)
 
     async def run():
-        config = json.loads(SCENE.read_text())
+        config = json.loads(SCENE.read_text(encoding='utf-8'))
         config["agents"][1]["kwargs"]["profile"]["commitments"][0]["message"] = notice
         env = PixelTownSocialEnv(**config["env_modules"][0]["kwargs"])
         await env.init(START)
@@ -91,7 +91,7 @@ def test_reading_club_advances_on_private_receipts_and_survives_resume(tmp_path,
 
 def test_towns_keep_chinese_defaults_without_the_verbatim_notice_setting():
     async def run():
-        kwargs = json.loads(SCENE.read_text())["env_modules"][0]["kwargs"]
+        kwargs = json.loads(SCENE.read_text(encoding='utf-8'))["env_modules"][0]["kwargs"]
         kwargs.pop("preserve_direct_messages", None)
         env = PixelTownSocialEnv(**kwargs)
         await env.init(START)
@@ -191,7 +191,7 @@ def test_only_direct_town_runs_can_start_without_a_general_model_key(tmp_path, m
     from agentsociety2.society.models import AskStep, InitConfig, StepsConfig
 
     runner = ExperimentRunner(tmp_path)
-    cfg = InitConfig.model_validate_json(SCENE.read_text())
+    cfg = InitConfig.model_validate_json(SCENE.read_text(encoding='utf-8'))
     steps = runner._load_steps(SCENE.with_name("steps.yaml"))
     monkeypatch.delenv("AGENTSOCIETY_LLM_API_KEY", raising=False)
     runner._validate_environment(cfg, steps)
@@ -380,7 +380,7 @@ def test_closed_survey_batches_questions_for_each_resident_without_crossing_inbo
     ])
 
     async def run():
-        cfg = json.loads(SCENE.read_text())
+        cfg = json.loads(SCENE.read_text(encoding='utf-8'))
         env = PixelTownSocialEnv(**cfg["env_modules"][0]["kwargs"])
         await env.init(START)
         host = SimpleNamespace(run_dir=tmp_path, env_modules=[env])
