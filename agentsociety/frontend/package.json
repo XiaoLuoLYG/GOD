@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@ant-design/icons": "^5.5.2",
-    "@ant-design/pro-table": "^3.21.0",
     "antd": "^5.22.5",
     "casdoor-js-sdk": "^0.16.0",
     "i18next": "^26.7.2",

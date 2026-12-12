@@ -1,6 +1,22 @@
 export default {
     title: 'Agent Skills',
     description: 'Manage skills available to agents — built-in skills are read-only; custom skills can be created, uploaded, edited and removed.',
+    table: {
+        search: 'Find a skill or effect',
+        refresh: 'Refresh skills',
+        columns: 'Arrange columns',
+        reset: 'Reset columns',
+        pin: 'Pin {{title}}',
+        left: 'Pin left',
+        none: 'Unpinned',
+        right: 'Pin right',
+        up: 'Move {{title}} up',
+        down: 'Move {{title}} down',
+        density: 'Row spacing',
+        large: 'Roomy',
+        middle: 'Standard',
+        small: 'Compact',
+    },
     columns: {
         name: 'Name',
         description: 'Description',

@@ -1,15 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
     Button, message, Modal, Space, Switch, Tag, Popconfirm,
-    Form, Input, Upload, Typography, Select,
+    Form, Input, Upload, Typography, Select, Flex, Table, Checkbox, Popover, type TableColumnsType,
 } from "antd";
-import { ProTable, type ActionType, type ProColumns } from "@ant-design/pro-table";
 import { useTranslation } from "react-i18next";
 import { fetchCustom } from "../../components/fetch";
 import LanguageToggle from "../../components/LanguageToggle";
 import {
     PlusOutlined, UploadOutlined, ReloadOutlined,
-    DeleteOutlined, EyeOutlined, ScanOutlined,
+    DeleteOutlined, EyeOutlined, ScanOutlined, SearchOutlined, SettingOutlined, UpOutlined, DownOutlined,
 } from "@ant-design/icons";
 
 const { TextArea } = Input;
@@ -33,7 +32,6 @@ interface SkillItem {
 
 const SkillsPage = () => {
     const { t } = useTranslation();
-    const actionRef = useRef<ActionType>();
     const [skills, setSkills] = useState<SkillItem[]>([]);
     const [loading, setLoading] = useState(false);
     const [createOpen, setCreateOpen] = useState(false);
@@ -236,12 +234,18 @@ const SkillsPage = () => {
         return translated || effect;
     };
 
-    const columns: ProColumns<SkillItem>[] = [
+    const columns: TableColumnsType<SkillItem> = [
         {
             title: t("skill.columns.name"),
             dataIndex: "name",
-            width: 160,
-            render: (_, record) => <Text strong>{record.name}</Text>,
+            width: 194,
+            ellipsis: true,
+            render: (_, record) => (
+                <Button type="link" size="small" style={{ paddingInline: 0, maxWidth: "100%" }}
+                    onClick={() => handleView(record.name)}>
+                    <Text strong ellipsis title={record.name}>{record.name}</Text>
+                </Button>
+            ),
         },
         {
             title: t("skill.columns.description"),
@@ -275,7 +279,7 @@ const SkillsPage = () => {
         {
             title: t("skill.columns.shared"),
             dataIndex: "shared",
-            width: 90,
+            width: 126,
             render: (_, record) => (
                 <Tag color={record.shared ? "cyan" : "default"}>
                     {record.shared ? t("skill.shared.common") : t("skill.shared.personal")}
@@ -290,7 +294,7 @@ const SkillsPage = () => {
         {
             title: t("skill.columns.validation"),
             dataIndex: "validation_status",
-            width: 130,
+            width: 110,
             render: (_, record) => (
                 <Tag color={validationColor(record.validation_status)}>
                     {validationLabel(record.validation_status)}
@@ -313,6 +317,7 @@ const SkillsPage = () => {
             width: 90,
             render: (_, record) => (
                 <Switch
+                    aria-label={`${record.name} ${t("skill.columns.enabled")}`}
                     checked={record.enabled}
                     size="small"
                     onChange={() => handleToggle(record.name, record.enabled)}
@@ -321,9 +326,9 @@ const SkillsPage = () => {
         },
         {
             title: t("skill.columns.actions"),
-            width: 200,
+            width: 242,
             render: (_, record) => (
-                <Space size="small">
+                <Space size={4} wrap>
                     <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => handleView(record.name)}>
                         {t("skill.actions.view")}
                     </Button>
@@ -335,9 +340,8 @@ const SkillsPage = () => {
                             title={t("skill.messages.removeConfirm")}
                             onConfirm={() => handleRemove(record.name)}
                         >
-                            <Button type="link" size="small" danger icon={<DeleteOutlined />}>
-                                {t("skill.actions.remove")}
-                            </Button>
+                            <Button type="text" size="small" danger icon={<DeleteOutlined />}
+                                aria-label={`${t("skill.actions.remove")} ${record.name}`} title={t("skill.actions.remove")} />
                         </Popconfirm>
                     )}
                 </Space>
@@ -345,36 +349,103 @@ const SkillsPage = () => {
         },
     ];
 
+    type Layout = { index: number; hidden?: boolean; fixed?: "left" | "right" };
+    const defaults = () => columns.map((_, index) => ({ index }));
+    const [layout, setLayout] = useState<Layout[]>(defaults);
+    const [size, setSize] = useState<"small" | "middle" | "large">("middle");
+    const [query, setQuery] = useState("");
+    const term = query.trim().toLowerCase();
+    const matches = term ? skills.filter(skill =>
+        [skill.name, skill.description, skill.script, ...(skill.effects || []), ...(skill.effects || []).map(effectLabel)]
+            .some(value => value?.toLowerCase().includes(term))
+    ) : skills;
+    const changeColumn = (index: number, patch: Partial<Layout>) => setLayout(current =>
+        current.map(item => item.index === index ? { ...item, ...patch } : item)
+    );
+    const moveColumn = (from: number, to: number) => setLayout(current => {
+        if (!Number.isInteger(from) || from === to || from < 0 || to < 0 || from >= current.length || to >= current.length) return current;
+        const next = current.slice();
+        next.splice(to, 0, ...next.splice(from, 1));
+        return next;
+    });
+    const rank = (item: Layout) => item.fixed === "left" ? -1 : item.fixed === "right" ? 1 : 0;
+    const visible = layout.filter(item => !item.hidden).sort((a, b) => rank(a) - rank(b));
+    const settings = (
+        <Flex vertical gap={6}>
+            {layout.map(({ index, hidden, fixed }, position) => {
+                const title = String(columns[index].title);
+                return (
+                    <Flex key={index} align="center" gap={4} draggable
+                        onDragStart={e => e.dataTransfer.setData("application/x-god-column", String(position))}
+                        onDragOver={e => e.preventDefault()}
+                        onDrop={e => {
+                            e.preventDefault();
+                            const from = e.dataTransfer.getData("application/x-god-column");
+                            if (from) moveColumn(Number(from), position);
+                        }}>
+                        <Checkbox checked={!hidden} disabled={!hidden && visible.length === 1}
+                            onChange={e => changeColumn(index, { hidden: !e.target.checked })}
+                            style={{ flex: 1 }}>{title}</Checkbox>
+                        <Select<"left" | "none" | "right"> size="small" value={fixed || "none"} style={{ width: 92 }}
+                            aria-label={t("skill.table.pin", { title })}
+                            options={(["left", "none", "right"] as const).map(value => ({ value, label: t(`skill.table.${value}`) }))}
+                            onChange={value => changeColumn(index, { fixed: value === "none" ? undefined : value })} />
+                        <Button type="text" size="small" icon={<UpOutlined />} disabled={!position}
+                            aria-label={t("skill.table.up", { title })} onClick={() => moveColumn(position, position - 1)} />
+                        <Button type="text" size="small" icon={<DownOutlined />} disabled={position === layout.length - 1}
+                            aria-label={t("skill.table.down", { title })} onClick={() => moveColumn(position, position + 1)} />
+                    </Flex>
+                );
+            })}
+            <Button size="small" onClick={() => setLayout(defaults())}>{t("skill.table.reset")}</Button>
+        </Flex>
+    );
+
+    const toolbar = (rows: readonly SkillItem[]) => (
+        <Flex justify="space-between" align="center" wrap gap={12}>
+            <Space>
+                <Typography.Title level={3} style={{ margin: 0 }}>{t("skill.title")}</Typography.Title>
+                <Tag aria-live="polite">{rows.length} / {skills.length}</Tag>
+            </Space>
+            <Space wrap>
+                <Input allowClear prefix={<SearchOutlined />} value={query} onChange={e => setQuery(e.target.value)}
+                    placeholder={t("skill.table.search")} aria-label={t("skill.table.search")} />
+                <LanguageToggle />
+                <Button icon={<ScanOutlined />} onClick={handleScan}>
+                    {t("skill.actions.scan")}
+                </Button>
+                <Upload
+                    accept=".zip"
+                    showUploadList={false}
+                    beforeUpload={(file) => { handleUpload(file); return false; }}
+                >
+                    <Button icon={<UploadOutlined />}>{t("skill.actions.upload")}</Button>
+                </Upload>
+                <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+                    {t("skill.actions.create")}
+                </Button>
+                <Button aria-label={t("skill.table.refresh")} title={t("skill.table.refresh")}
+                    loading={loading} icon={<ReloadOutlined />} onClick={fetchSkills} />
+                <Select aria-label={t("skill.table.density")} value={size} onChange={setSize} style={{ width: 114 }}
+                    options={["large", "middle", "small"].map(value => ({ value, label: t(`skill.table.${value}`) }))} />
+                <Popover trigger="click" placement="bottomRight" title={t("skill.table.columns")} content={settings}>
+                    <Button aria-label={t("skill.table.columns")} title={t("skill.table.columns")} icon={<SettingOutlined />} />
+                </Popover>
+            </Space>
+        </Flex>
+    );
+
     return (
-        <div style={{ padding: 24 }}>
-            <ProTable<SkillItem>
-                headerTitle={t("skill.title")}
-                actionRef={actionRef}
+        <div style={{ padding: 16 }}>
+            <Table<SkillItem>
+                title={toolbar}
                 rowKey="name"
-                columns={columns}
-                dataSource={skills}
+                size={size}
+                columns={visible.map(({ index, fixed }) => ({ ...columns[index], key: index, fixed }))}
+                dataSource={matches}
                 loading={loading}
-                search={false}
                 pagination={false}
-                scroll={{ x: 1100 }}
-                toolBarRender={() => [
-                    <Space key="actions" wrap>
-                        <LanguageToggle />
-                        <Button icon={<ScanOutlined />} onClick={handleScan}>
-                            {t("skill.actions.scan")}
-                        </Button>
-                        <Upload
-                            accept=".zip"
-                            showUploadList={false}
-                            beforeUpload={(file) => { handleUpload(file); return false; }}
-                        >
-                            <Button icon={<UploadOutlined />}>{t("skill.actions.upload")}</Button>
-                        </Upload>
-                        <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
-                            {t("skill.actions.create")}
-                        </Button>
-                    </Space>,
-                ]}
+                scroll={{ x: 1400 }}
             />
 
             {/* Create Modal */}
