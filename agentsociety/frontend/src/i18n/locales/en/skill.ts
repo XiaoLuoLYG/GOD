@@ -92,6 +92,8 @@ export default {
         title: 'SKILL.md',
     },
     messages: {
+        duplicateFolder: 'This skill folder already exists. Your files are unchanged. Choose a different name for the folder and the skill before uploading again.',
+        invalidArchive: 'Choose a ZIP containing one skill folder with SKILL.md inside it.',
         enableSuccess: 'Enabled',
         disableSuccess: 'Disabled',
         reloadSuccess: 'Reloaded',

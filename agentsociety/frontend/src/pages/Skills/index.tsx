@@ -194,6 +194,10 @@ const SkillsPage = () => {
             if (data.success) {
                 message.success(`${t("skill.messages.uploadSuccess")} — ${data.name}`);
                 fetchSkills();
+            } else if (res.status === 409) {
+                message.warning(t("skill.messages.duplicateFolder"));
+            } else if (res.status === 400) {
+                message.error(t("skill.messages.invalidArchive"));
             } else {
                 message.error(data.message || t("skill.messages.operationFailed"));
             }

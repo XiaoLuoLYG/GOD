@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+from typing import BinaryIO
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -21,7 +22,7 @@ def is_within(path: Path, root: Path) -> bool:
         return False
 
 
-def safe_extract_zip(zip_path: Path, target_dir: Path) -> Path:
+def safe_extract_zip(zip_path: Path | BinaryIO, target_dir: Path) -> Path:
     target_dir.mkdir(parents=True, exist_ok=True)
     with ZipFile(zip_path) as archive:
         for member in archive.infolist():
