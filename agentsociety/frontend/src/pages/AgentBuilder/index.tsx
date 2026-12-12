@@ -5,7 +5,6 @@ import {
     Card,
     Col,
     Divider,
-    Form,
     Input,
     Modal,
     Popconfirm,
@@ -448,7 +447,6 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     const [agentPackImportMode, setAgentPackImportMode] = useState<'append' | 'replace'>('append');
     const [agentPackLocationOverrides, setAgentPackLocationOverrides] = useState<Record<string, string>>({});
     const [agentPackZipImportOpen, setAgentPackZipImportOpen] = useState(false);
-    const [form] = Form.useForm<AgentFormValues>();
 
     const agents = config?.agents ?? EMPTY_AGENTS;
     const hasExplicitContext = Boolean(explicitWorkspacePath && explicitHypothesisId && explicitExperimentId);
@@ -630,7 +628,6 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
         const values = buildDefaultAgentValues(nextId, agentClasses, agents, workspacePath, defaultProfile, experimentContext);
         setEditingAgentId(null);
         setAgentInitialValues(values);
-        form.setFieldsValue(values);
         setAgentModalOpen(true);
     };
 
@@ -650,7 +647,6 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
         };
         setEditingAgentId(agent.agent_id);
         setAgentInitialValues(values);
-        form.setFieldsValue(values);
         setAgentModalOpen(true);
     };
 
@@ -1116,7 +1112,6 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             <AgentEditorModal
                 open={agentModalOpen}
                 editingAgentId={editingAgentId}
-                form={form}
                 initialValues={agentInitialValues}
                 agentClasses={agentClasses}
                 experimentContext={experimentContext || agents[0]?.kwargs?.experiment_context || agents[0]?.kwargs?.profile?.experiment_context || {}}

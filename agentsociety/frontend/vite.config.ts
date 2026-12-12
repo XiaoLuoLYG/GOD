@@ -43,6 +43,8 @@ const hmrProtocol = process.env.VITE_HMR_PROTOCOL === 'ws' ? 'ws' : 'wss'
 // https://vite.dev/config/
 export default defineConfig({
     base,
+    // Proxy tests start servers with different base paths. Leave a running control room's cache alone.
+    cacheDir: process.env.NODE_ENV === 'test' ? process.env.GOD_TEST_VITE_CACHE : undefined,
     server: {
         host: process.env.VITE_HOST || '127.0.0.1',
         port: frontendPort,

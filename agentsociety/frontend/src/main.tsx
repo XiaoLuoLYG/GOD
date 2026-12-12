@@ -2,13 +2,13 @@ import { lazy, Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
 import './index.css'
 import './i18n'
-import { Navigate, RouterProvider, createBrowserRouter } from 'react-router-dom'
+import { Navigate, RouterProvider, createBrowserRouter, useLocation } from 'react-router-dom'
 import { ConfigProvider, Spin, ThemeConfig } from 'antd'
 import enUS from 'antd/locale/en_US'
 import zhCN from 'antd/locale/zh_CN'
 import { useTranslation } from 'react-i18next'
-import SetupPage from './pages/Setup'
 
+const SetupPage = lazy(() => import('./pages/Setup'))
 const PixelReplay = lazy(() => import('./pages/PixelReplay'))
 const AgentBuilder = lazy(() => import('./pages/AgentBuilder'))
 const SkillsPage = lazy(() => import('./pages/Skills'))
@@ -20,10 +20,16 @@ const routerBasename = (() => {
     return base === '' ? undefined : base
 })()
 
+function Home() {
+    const { search } = useLocation()
+    const workspace = new URLSearchParams(search).get('workspace_path') ?? import.meta.env.VITE_REPLAY_WORKSPACE_PATH
+    return workspace ? <PixelReplay /> : <Navigate replace to={{ pathname: '/setup', search }} />
+}
+
 const router = createBrowserRouter([
     {
         path: "/",
-        element: <PixelReplay />,
+        element: <Home />,
     },
     {
         path: "/pixel-replay",

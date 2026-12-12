@@ -12,6 +12,7 @@ import {
     Row,
     Select,
     Space,
+    Spin,
     Steps,
     Table,
     Tabs,
@@ -47,7 +48,7 @@ import {
     localizeMapLocationName,
     type LocalizedFields,
 } from '../../utils/runtimeLocalization';
-import { AgentEditorModal, type AgentEditorSaveMeta } from '../AgentBuilder/AgentEditorModal';
+import type { AgentEditorSaveMeta } from '../AgentBuilder/AgentEditorModal';
 import {
     jsonStringify,
     parseJsonObject,
@@ -57,6 +58,9 @@ import {
 import LaunchNotice from './LaunchNotice';
 import { pendingLaunch, type LaunchResult, type PendingLaunch } from './launchProgress';
 import './style.css';
+
+const AgentEditorModal = React.lazy(() => import('../AgentBuilder/AgentEditorModal')
+    .then(module => ({ default: module.AgentEditorModal })));
 
 const { Text, Title, Paragraph } = Typography;
 
@@ -432,7 +436,7 @@ export default function SetupPage() {
     const basicsRef = useRef<BasicsForm>(basicsValues);
     const previousDefaultBasicsRef = useRef<BasicsForm>(localizedDefaultBasics);
     const requestedMapId = String(searchParams.get('map_id') || '').trim();
-    const [agentForm] = Form.useForm<AgentFormValues>();
+    const [agentInitialValues, setAgentInitialValues] = useState<AgentFormValues | null>(null);
     const [modelForm] = Form.useForm<ModelForm>();
     const selectedRuntime = Form.useWatch('GOD_AGENT_BACKEND', modelForm);
     const hideConfiguredServiceSettings = selectedRuntime === 'codex'
@@ -979,7 +983,7 @@ export default function SetupPage() {
         if (agent) {
             const { id: _id, name, profile, ...rest } = agent.kwargs || {};
             setEditingAgentId(agent.agent_id);
-            agentForm.setFieldsValue({
+            setAgentInitialValues({
                 agent_id: agent.agent_id,
                 agent_type: agent.agent_type,
                 name: String(name || profile?.name || `Agent ${agent.agent_id}`),
@@ -991,7 +995,7 @@ export default function SetupPage() {
                 ? Math.max(...draft.init_config.agents.map((item) => item.agent_id)) + 1
                 : 1;
             setEditingAgentId(null);
-            agentForm.setFieldsValue({
+            setAgentInitialValues({
                 agent_id: nextId,
                 agent_type: 'JiuwenClawAgent',
                 name: `Jiuwen Agent ${nextId}`,
@@ -2024,22 +2028,24 @@ export default function SetupPage() {
                 )}
                 {content}
             </div>
-            {draft && (
-                <AgentEditorModal
-                    open={agentModalOpen}
-                    editingAgentId={editingAgentId}
-                    form={agentForm}
-                    width={980}
-                    minAgentId={1}
-                    experimentContext={draft.experiment_context}
-                    mapId={selectedMapId}
-                    mapLocations={mapLocations}
-                    existingAgents={draft.init_config.agents}
-                    initialLocation={editingAgentId === null ? undefined : getEnvModule(draft).kwargs.initial_locations?.[String(editingAgentId)]}
-                    defaultInitialLocation={locationOptions[0]?.value}
-                    onSave={saveAgent}
-                    onCancel={() => setAgentModalOpen(false)}
-                />
+            {draft && agentInitialValues && (
+                <React.Suspense fallback={<Spin fullscreen />}>
+                    <AgentEditorModal
+                        open={agentModalOpen}
+                        editingAgentId={editingAgentId}
+                        initialValues={agentInitialValues}
+                        width={980}
+                        minAgentId={1}
+                        experimentContext={draft.experiment_context}
+                        mapId={selectedMapId}
+                        mapLocations={mapLocations}
+                        existingAgents={draft.init_config.agents}
+                        initialLocation={editingAgentId === null ? undefined : getEnvModule(draft).kwargs.initial_locations?.[String(editingAgentId)]}
+                        defaultInitialLocation={locationOptions[0]?.value}
+                        onSave={saveAgent}
+                        onCancel={() => setAgentModalOpen(false)}
+                    />
+                </React.Suspense>
             )}
             {renderBuiltInExperimentModal()}
             <PackageImportModal

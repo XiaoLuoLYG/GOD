@@ -49,7 +49,6 @@ import {
     localizeSystemEvent,
     type LocalizedFields,
 } from '../../utils/runtimeLocalization';
-import { AgentBuilderPanel } from '../AgentBuilder';
 import {
     displayStoredReplayText,
     getMapZoomBounds,
@@ -61,6 +60,9 @@ import {
 } from './replayPure';
 import { responseDetail, syncResidents, type SyncReceipt } from './residentSync';
 import './style.css';
+
+const AgentBuilderPanel = React.lazy(() => import('../AgentBuilder')
+    .then(module => ({ default: module.AgentBuilderPanel })));
 
 const { Text, Title } = Typography;
 
@@ -4102,15 +4104,17 @@ function ReplaySession({
                     />
                 )}
                 <Spin spinning={syncing}>
-                    <AgentBuilderPanel
-                        embedded
-                        autoLoad
-                        autoSaveOnAgentSave
-                        initialWorkspacePath={workspacePath}
-                        initialHypothesisId={effectiveHypothesisId}
-                        initialExperimentId={effectiveExperimentId}
-                        onSaved={() => syncAfterSave()}
-                    />
+                    <React.Suspense fallback={<Spin />}>
+                        <AgentBuilderPanel
+                            embedded
+                            autoLoad
+                            autoSaveOnAgentSave
+                            initialWorkspacePath={workspacePath}
+                            initialHypothesisId={effectiveHypothesisId}
+                            initialExperimentId={effectiveExperimentId}
+                            onSaved={() => syncAfterSave()}
+                        />
+                    </React.Suspense>
                 </Spin>
             </Drawer>
         </div>
