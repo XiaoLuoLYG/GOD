@@ -174,7 +174,8 @@ export default function MapStudioPage() {
     const [anchorDirty, setAnchorDirty] = useState(false);
     const [locationPage, setLocationPage] = useState(1);
     const [generating, setGenerating] = useState(false);
-    const [saving, setSaving] = useState(false);
+    const [calibrationAction, setCalibrationAction] = useState<'save' | 'validate' | null>(null);
+    const saving = calibrationAction !== null;
     const [publishing, setPublishing] = useState(false);
     const [imageConfigSaving, setImageConfigSaving] = useState(false);
     const [imageConfigLoading, setImageConfigLoading] = useState(true);
@@ -462,7 +463,7 @@ export default function MapStudioPage() {
 
     const saveCalibration = async (locationsToPatch?: MapStudioLocation[]) => {
         if (!draft) return;
-        setSaving(true);
+        setCalibrationAction('save');
         try {
             const payload = {
                 locations: locationsToPatch || draft.locations,
@@ -481,13 +482,13 @@ export default function MapStudioPage() {
         } catch (error) {
             messageApi.error(toErrorText(error));
         } finally {
-            setSaving(false);
+            setCalibrationAction(null);
         }
     };
 
     const validateDraft = async () => {
         if (!draft) return;
-        setSaving(true);
+        setCalibrationAction('validate');
         try {
             const next = await fetchJson<MapDraft>(`/api/v1/god/map-studio/drafts/${encodeURIComponent(draft.draft_id)}/validate`, {
                 method: 'POST',
@@ -497,7 +498,7 @@ export default function MapStudioPage() {
         } catch (error) {
             messageApi.error(toErrorText(error));
         } finally {
-            setSaving(false);
+            setCalibrationAction(null);
         }
     };
 
@@ -995,7 +996,13 @@ export default function MapStudioPage() {
                                         tableLayout="fixed"
                                     />
                                     <div className="map-studio-calibration-footer">
-                                        <Button disabled={generating || publishing} loading={saving} onClick={() => saveCalibration()}>
+                                        <Button
+                                            aria-label={copy('calibrate.saveAndValidate')}
+                                            aria-busy={calibrationAction === 'save'}
+                                            disabled={busy}
+                                            loading={calibrationAction === 'save'}
+                                            onClick={() => saveCalibration()}
+                                        >
                                             {copy('calibrate.saveAndValidate')}
                                         </Button>
                                         <div className="map-studio-stat-tags">
@@ -1056,7 +1063,13 @@ export default function MapStudioPage() {
                                                 }}
                                             />
                                             <Space wrap>
-                                                <Button loading={saving} disabled={dirty || generating || publishing} onClick={validateDraft}>
+                                                <Button
+                                                    aria-label={copy('validate.validate')}
+                                                    aria-busy={calibrationAction === 'validate'}
+                                                    disabled={dirty || busy}
+                                                    loading={calibrationAction === 'validate'}
+                                                    onClick={validateDraft}
+                                                >
                                                     {copy('validate.validate')}
                                                 </Button>
                                                 <Tooltip title={draft.validation.ok ? '' : copy('validate.publishDisabled')}>
