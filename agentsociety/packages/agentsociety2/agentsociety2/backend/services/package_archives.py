@@ -2,16 +2,63 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 import re
 import shutil
+import stat
 import tempfile
+from threading import Lock
 from typing import BinaryIO
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
 IGNORED_ARCHIVE_PREFIXES = ("__MACOSX/",)
+_install_lock = Lock()
+
+
+@contextmanager
+def staged_install(target: Path, *, overwrite: bool, conflict: str) -> Iterator[Path]:
+    """Prepare a package on the destination filesystem before replacing an existing directory."""
+    def identity() -> tuple[int, int] | None:
+        try:
+            current = target.lstat()
+        except FileNotFoundError:
+            return None
+        if not overwrite or not stat.S_ISDIR(current.st_mode):
+            raise FileExistsError(conflict)
+        return current.st_dev, current.st_ino
+
+    original = identity()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=".god-install-", dir=target.parent))
+    incoming = work / "incoming"
+    previous = work / "previous"
+    installed = False
+    try:
+        yield incoming
+        # Serialize only the final directory moves, never the copy or validation.
+        with _install_lock:
+            if identity() != original:
+                raise FileExistsError(conflict)
+            if original is not None:
+                target.rename(previous)
+            try:
+                incoming.rename(target)
+                installed = True
+            except BaseException:
+                if original is not None:
+                    try:
+                        previous.rename(target)
+                    except OSError as exc:
+                        raise OSError(f"Could not restore {target}. Original package kept at {previous}") from exc
+                raise
+    finally:
+        # If both moves failed, the backup is the user's only copy.
+        if installed or not previous.exists():
+            shutil.rmtree(work, ignore_errors=True)
 
 
 def is_within(path: Path, root: Path) -> bool:

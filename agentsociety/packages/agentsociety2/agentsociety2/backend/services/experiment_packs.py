@@ -123,22 +123,24 @@ def import_experiment_pack_zip(
         hypothesis_id = package_archives.sanitize_id(requested_hypothesis_id or preview.hypothesis_id, "experiment")
         experiment_id = package_archives.sanitize_id(requested_experiment_id or preview.experiment_id, "1")
         target = workspace_root / f"hypothesis_{hypothesis_id}" / f"experiment_{experiment_id}"
-        if target.exists():
-            if not overwrite:
-                raise FileExistsError(f"ExperimentPack already exists: {hypothesis_id}/{experiment_id}")
-            shutil.rmtree(target)
-        if agentsociety_root is not None:
-            _install_dependencies(package_path, agentsociety_root=agentsociety_root)
-        _copy_experiment_without_run(package_path, target)
-    installed = preview_experiment_pack(target)
+        with package_archives.staged_install(
+            target, overwrite=overwrite, conflict=f"ExperimentPack already exists: {hypothesis_id}/{experiment_id}",
+        ) as incoming:
+            _copy_experiment_without_run(package_path, incoming)
+            installed = preview_experiment_pack(incoming)
+            if not installed.ok:
+                raise ValueError(f"Imported ExperimentPack is invalid: {installed.validation.errors}")
+            display_name = str(_load_context(incoming).get("title") or hypothesis_id)
+            if agentsociety_root is not None:
+                _install_dependencies(package_path, agentsociety_root=agentsociety_root)
     warnings = tuple(dict.fromkeys([*preview.validation.warnings, *installed.validation.warnings]))
     return ExperimentPackPreview(
-        hypothesis_id=installed.hypothesis_id,
-        experiment_id=installed.experiment_id,
-        package_path=installed.package_path,
+        hypothesis_id=hypothesis_id,
+        experiment_id=experiment_id,
+        package_path=target.resolve(),
         validation=ExperimentPackValidation(installed.validation.ok, installed.validation.errors, warnings),
         map_id=installed.map_id,
-        display_name=installed.display_name,
+        display_name=display_name,
     )
 
 
