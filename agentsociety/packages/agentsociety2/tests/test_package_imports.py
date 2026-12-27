@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from agentsociety2.backend.routers import package_imports
+from agentsociety2.backend.routers import live_experiments, package_imports
 from agentsociety2.backend.services import package_imports as package_import_service
 
 
@@ -270,6 +270,27 @@ def test_experiment_import_warns_and_installs_setup_without_run(monkeypatch, tmp
     assert copied.json()["resource_id"] == f'{install.json()["resource_id"]}_2'
 
 
+def _preview_town(client, tmp_path, prefix="", with_context=True):
+    path = tmp_path / "town-experiment-pack.zip"
+    with ZipFile(path, "w") as archive:
+        archive.writestr(
+            f"{prefix}init/init_config.json",
+            '{"env_modules":[{"module_type":"PixelTownSocialEnv","kwargs":{"map_id":"the_ville"}}],'
+            '"agents":[{"agent_id":1,"agent_type":"ScriptedPixelTownAgent","kwargs":{"id":1}}]}',
+        )
+        archive.writestr(
+            f"{prefix}init/steps.yaml",
+            "start_t: '2026-05-11T08:20:00+08:00'\nsteps:\n- type: run\n  num_steps: 1\n  tick: 600\n",
+        )
+        if with_context:
+            archive.writestr(f"{prefix}init/experiment_context.json", '{"hypothesis_id":"town"}')
+
+    return client.post(
+        "/api/v1/god/packages/import-preview",
+        files={"file": (path.name, path.read_bytes(), "application/zip")},
+    ).json()
+
+
 @pytest.mark.parametrize(
     ("strategy", "with_context", "expected_hypothesis"),
     [("overwrite", True, "town"), ("overwrite", False, "town"), ("save_as", True, "town_2")],
@@ -285,24 +306,7 @@ def test_wrapped_experiment_keeps_its_number_through_install_and_start(
     first.write_bytes(b"keep this replay")
     second.mkdir()
     (second / "old.txt").write_bytes(b"old setup")
-    path = tmp_path / "town-experiment-pack.zip"
-    with ZipFile(path, "w") as archive:
-        archive.writestr(
-            "experiment_2/init/init_config.json",
-            '{"env_modules":[{"module_type":"PixelTownSocialEnv","kwargs":{"map_id":"the_ville"}}],'
-            '"agents":[{"agent_id":1,"agent_type":"ScriptedPixelTownAgent","kwargs":{"id":1}}]}',
-        )
-        archive.writestr(
-            "experiment_2/init/steps.yaml",
-            "start_t: '2026-05-11T08:20:00+08:00'\nsteps:\n- type: run\n  num_steps: 1\n  tick: 600\n",
-        )
-        if with_context:
-            archive.writestr("experiment_2/init/experiment_context.json", '{"hypothesis_id":"town"}')
-
-    preview = client.post(
-        "/api/v1/god/packages/import-preview",
-        files={"file": (path.name, path.read_bytes(), "application/zip")},
-    ).json()
+    preview = _preview_town(client, tmp_path, "experiment_2/", with_context)
     assert preview["conflict"] and Path(preview["install_path"]) == second.resolve()
     assert preview["display_name"] == "town"
     response = client.post(
@@ -351,7 +355,7 @@ def test_import_preview_checks_the_directory_the_installer_uses(monkeypatch, tmp
     assert not list(target.iterdir())
 
 
-@pytest.mark.parametrize("change", ["id", "root", "new_conflict"])
+@pytest.mark.parametrize("change", ["id", "root", "new_conflict", "replaced"])
 def test_overwrite_cannot_replace_a_different_package_than_previewed(monkeypatch, tmp_path, change):
     client = _client(monkeypatch, tmp_path)
     path = _write_map_pack_zip(tmp_path)
@@ -366,6 +370,8 @@ def test_overwrite_cannot_replace_a_different_package_than_previewed(monkeypatch
     if change == "id":
         target = target.with_name("another")
         request["requested_id"] = "another"
+    if change == "replaced":
+        target.rename(target.with_name("previous"))
     if change == "root":
         monkeypatch.setenv("GOD_ROOT", str(tmp_path / "other"))
         target = tmp_path / "other/agentsociety/custom/maps/demo_map"
@@ -375,6 +381,40 @@ def test_overwrite_cannot_replace_a_different_package_than_previewed(monkeypatch
     assert response.status_code == 400
     assert (target / "original.txt").read_bytes() == b"preserve"
     package_import_service.cancel_preview(token)
+
+
+@pytest.mark.parametrize("state", ["initializing", "waiting", "running_step", "closing"])
+def test_overwrite_protects_the_live_experiment_and_allows_save_as(monkeypatch, tmp_path, state):
+    client = _client(monkeypatch, tmp_path)
+    workspace = tmp_path / "agentsociety/quick_experiments"
+    manager = live_experiments.LiveExperimentManager()
+    monkeypatch.setattr(live_experiments, "manager", manager)
+    session = live_experiments.LiveExperimentSession(
+        workspace_path=workspace, hypothesis_id="town", experiment_id="1",
+    )
+    session.status = "stopped" if state == "closing" else state
+    if state == "closing":
+        session.replay_writer = object()  # stop sets the status before it finishes closing the writer.
+    manager._sessions[manager._key(str(workspace), "town", "1")] = session
+    session.run_dir.mkdir(parents=True, exist_ok=True)
+    replay = session.run_dir / "sqlite.db"
+    replay.write_bytes(b"original run")
+
+    preview = _preview_town(client, tmp_path)
+    assert preview["validation"]["ok"] and preview["conflict"]
+    token = preview["preview_token"]
+    url = "/api/v1/god/packages/install"
+    response = client.post(url, json={
+        "preview_token": token, "conflict_strategy": "overwrite", "start_immediately": True,
+    })
+    assert response.status_code == 400
+    assert "Save As" in response.json()["detail"]
+    assert not (tmp_path / ".god/run/start-request.json").exists()
+    assert not (tmp_path / ".god/current_experiment.json").exists()
+    copied = client.post(url, json={"preview_token": token, "conflict_strategy": "save_as"})
+    assert copied.status_code == 200, copied.text
+    assert copied.json()["resource_id"] == "town_2"
+    assert replay.read_bytes() == b"original run"
 
 
 def test_experiment_import_can_set_current_and_start(monkeypatch, tmp_path: Path) -> None:

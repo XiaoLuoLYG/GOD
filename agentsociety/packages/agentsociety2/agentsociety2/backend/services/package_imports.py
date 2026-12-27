@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 import shutil
@@ -27,9 +28,18 @@ class PackagePreview:
     install_path: str
     created_at: float
     experiment_id: str | None = None
+    destination_stamp: tuple[int, int, int] | None = None
 
 
 _PREVIEWS: dict[str, PackagePreview] = {}
+
+
+def _destination_stamp(path: Path) -> tuple[int, int, int] | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, info.st_mtime_ns
 
 
 def create_preview(
@@ -51,15 +61,16 @@ def create_preview(
         if package_path is None:
             raise ValueError("Could not identify package type from archive contents")
         package_type, resource_id, display_name, validation, dependencies, experiment_id = _describe_package(package_path)
+        if package_type == "experiment" and resource_id == package_archives.sanitize_id(staging.name):
+            inferred_name = resource_id
+            resource_id = _resource_id_from_zip_name(Path(original_filename or zip_path.name))
+            if display_name == inferred_name:
+                display_name = resource_id
+        install_path = _install_path(package_type, resource_id, experiment_id, agentsociety_root, workspace_root)
+        destination_stamp = _destination_stamp(install_path)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    if package_type == "experiment" and resource_id == package_archives.sanitize_id(staging.name):
-        inferred_name = resource_id
-        resource_id = _resource_id_from_zip_name(Path(original_filename or zip_path.name))
-        if display_name == inferred_name:
-            display_name = resource_id
-    install_path = _install_path(package_type, resource_id, experiment_id, agentsociety_root, workspace_root)
     token = uuid.uuid4().hex
     preview = PackagePreview(
         token=token,
@@ -70,7 +81,8 @@ def create_preview(
         package_path=package_path,
         validation=validation,
         dependencies=dependencies,
-        conflict=install_path.exists(),
+        conflict=destination_stamp is not None,
+        destination_stamp=destination_stamp,
         install_path=str(install_path),
         experiment_id=experiment_id,
         created_at=time.time(),
@@ -86,6 +98,7 @@ def install_preview(
     agentsociety_root: Path,
     workspace_root: Path,
     requested_id: str | None = None,
+    experiment_in_use: Callable[[Path], bool] | None = None,
 ) -> dict[str, Any]:
     preview = _PREVIEWS.pop(preview_token, None)
     if preview is None:
@@ -99,8 +112,14 @@ def install_preview(
             current = _install_path(
                 preview.package_type, target_id, preview.experiment_id, agentsociety_root, workspace_root,
             )
-            if target_id != preview.resource_id or current != target:
+            if (
+                target_id != preview.resource_id
+                or current != target
+                or _destination_stamp(target) != preview.destination_stamp
+            ):
                 raise FileExistsError("The install destination changed. Preview the package again before overwriting.")
+            if preview.package_type == "experiment" and experiment_in_use and experiment_in_use(target):
+                raise FileExistsError("This experiment has a live session. Stop it before overwriting or choose Save As.")
             # A package that appeared after a conflict-free preview was never approved for removal.
             overwrite = preview.conflict
         elif not requested_id and target.exists():
