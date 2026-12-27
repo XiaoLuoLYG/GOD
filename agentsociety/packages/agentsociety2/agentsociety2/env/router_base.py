@@ -233,6 +233,10 @@ class RouterBase(ABC):
         任何复制 ``AgentSociety.step`` 顺序（先 agent 后 env.step）的代码都应在 agent 开始前调用本方法。
         """
         self.t = t
+        for module in self.env_modules:
+            sync_clock = getattr(module, "sync_simulation_clock", None)
+            if callable(sync_clock):
+                sync_clock(t)
 
     @abstractmethod
     async def ask(

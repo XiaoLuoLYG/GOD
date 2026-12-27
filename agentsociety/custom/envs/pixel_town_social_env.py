@@ -103,6 +103,7 @@ class PixelTownSocialEnv(EnvBase):
         ColumnDef("current_phase", "TEXT"),
         ColumnDef("latest_event", "TEXT"),
         ColumnDef("latest_communications", "TEXT"),
+        ColumnDef("tick_seconds", "INTEGER"),
     ]
 
     def __init__(
@@ -858,7 +859,7 @@ supports direct/group messages between agents.
                 ).fetchall()
                 env_row = conn.execute(
                     """
-                    SELECT total_messages_sent, current_phase, latest_event, latest_communications
+                    SELECT *
                     FROM pixel_town_social_env_state
                     WHERE step = ?
                     """,
@@ -943,27 +944,28 @@ supports direct/group messages between agents.
                 else:
                     self._mailboxes[agent_id] = []
 
+            tick_seconds = None
             if env_row is not None:
                 self._total_messages_sent = int(env_row["total_messages_sent"] or 0)
                 self._current_phase = str(env_row["current_phase"] or "setup")
                 self._latest_event = str(env_row["latest_event"] or "")
-                try:
-                    communications = json.loads(
-                        env_row["latest_communications"] or "[]"
-                    )
-                except json.JSONDecodeError:
-                    communications = []
-                self._step_communications = (
-                    communications if isinstance(communications, list) else []
-                )
+                if "tick_seconds" in env_row.keys():
+                    tick_seconds = env_row["tick_seconds"]
 
+            # The completed frame already contains its messages. Only inboxes carry over.
+            self._step_communications = []
             self._step_counter = int(latest_step) + 1
             return {
                 "restored": True,
                 "latest_step": latest_step,
+                "tick_seconds": tick_seconds,
                 "agent_count": len(agent_rows),
                 "current_phase": self._current_phase,
             }
+
+    def sync_simulation_clock(self, t: datetime) -> None:
+        """Timestamp messages sent between steps with the current live clock."""
+        self.t = t
 
     async def step(self, tick: int, t: datetime) -> None:
         async with self._lock:
@@ -979,6 +981,7 @@ supports direct/group messages between agents.
                 "current_phase": self._current_phase,
                 "latest_event": self._latest_event,
                 "latest_communications": json.dumps(self._step_communications),
+                "tick_seconds": tick,
             }
             self._step_communications = []
 

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime
+from pathlib import Path
 import re
+import sqlite3
 from typing import Any
 
 from agentsociety2.agent.base import AgentBase
@@ -59,6 +62,23 @@ frontend replay validation without spending LLM calls.
             f"{self.name} is a scripted pixel-town agent. "
             f"Current script step: {self._step_index}. Last result: {self._last_result}"
         )
+
+    async def load_replay_tail(self, db_path: Path, latest_step: int) -> None:
+        """Resume after the steps this resident took, including any interventions."""
+        env = self._find_pixel_env()
+        if env is None:
+            return
+        # Residents added mid-run have fewer completed steps than the town.
+        with closing(sqlite3.connect(db_path)) as conn:
+            self._step_index = conn.execute(
+                "SELECT COUNT(DISTINCT step) FROM pixel_town_social_agent_state "
+                "WHERE agent_id = ? AND step <= ?",
+                (self.id, latest_step),
+            ).fetchone()[0]
+        if self._step_index:
+            self._last_result = await env.observe_agent(self.id)
+            self._last_result.pop("known_locations", None)
+            self._last_result.pop("known_interactions", None)
 
     async def step(self, tick: int, t: datetime) -> str:
         if self._queued_interventions:
