@@ -4,6 +4,25 @@ import { livePhase, pendingLaunch } from '../src/pages/Setup/launchProgress.ts';
 import { syncResidents } from '../src/pages/PixelReplay/residentSync.ts';
 import { repairGroups } from '../src/pages/MapStudio/validation.ts';
 import { copyResident, nameTaken } from '../src/pages/AgentBuilder/agentEditor.ts';
+import { emptyImageConfig, updateImageConfig } from '../src/utils/imageConfig.ts';
+
+test('image settings use the server model and keep edits made while status was loading', () => {
+    const config = {
+        IMAGE_GEN_API_BASE: { value: 'https://images.example/v1' },
+        IMAGE_GEN_MODEL_NAME: { value: 'saved-model' },
+        IMAGE_GEN_API_KEY: { value: '••••1234' },
+    };
+    const initial = updateImageConfig(config, emptyImageConfig, emptyImageConfig);
+    assert.equal(initial.image_api_base, 'https://images.example/v1');
+    assert.equal(initial.image_model, 'saved-model');
+    assert.equal(initial.image_api_key, '');
+    const edited = { ...emptyImageConfig, image_model: 'typed', image_api_key: 'new-key' };
+    const merged = updateImageConfig(config, emptyImageConfig, edited);
+    assert.equal(merged.image_model, 'typed');
+    assert.equal(merged.image_api_key, 'new-key');
+    assert.equal(merged.image_api_base, 'https://images.example/v1');
+    assert.equal(updateImageConfig(config, edited, edited).image_api_key, '');
+});
 
 test('retry temporary replay reads while surfacing missing maps, access errors and malformed assets immediately', () => {
     for (const status of [408, 429, 500, 502, 503, 504]) {

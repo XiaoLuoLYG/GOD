@@ -542,6 +542,60 @@ def test_agent_studio_generate_strips_preview_data_url_from_profile_patch():
     assert response.profile_patch["agent_studio"]["character_asset"]["filename"] == "Generated_Agent_24_Test.png"
 
 
+def test_image_model_uses_default_for_blank_setting_and_honors_overrides(monkeypatch, tmp_path):
+    from agentsociety2.backend.routers import map_studio
+
+    _configure_tmp_god(monkeypatch, tmp_path)
+    monkeypatch.setenv("IMAGE_GEN_API_KEY", "test-image-key")
+    env_file = tmp_path / ".env"
+    env_file.write_text("IMAGE_GEN_MODEL_NAME=\n", encoding="utf-8")
+    assert god_setup._resolve_image_config({})["IMAGE_GEN_MODEL_NAME"] == "gpt-image-2.6-flare"
+    env_file.write_text("IMAGE_GEN_MODEL_NAME=saved-model\n", encoding="utf-8")
+    for resolve in (god_setup._resolve_image_config, map_studio._image_env):
+        assert resolve({})["IMAGE_GEN_MODEL_NAME"] == "saved-model"
+        assert resolve({"image_model": "chosen-model"})["IMAGE_GEN_MODEL_NAME"] == "chosen-model"
+
+
+@pytest.mark.parametrize("with_reference", [False, True])
+def test_image_requests_use_current_defaults(monkeypatch, tmp_path, with_reference):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from agentsociety2.backend.services import map_generation
+
+    _configure_tmp_god(monkeypatch, tmp_path)
+    _write_test_map_package(tmp_path, "the_ville")
+    monkeypatch.delenv("GOD_MAP_STUDIO_IMAGE_SIZE", raising=False)
+    requests = []
+    image = _large_sprite_sheet_bytes()
+
+    async def respond(request):
+        body = await request.post() if with_reference else await request.json()
+        if with_reference:
+            assert body["image"].file.read() == image
+        requests.append((body["model"], body["size"], body.get("background"), body.get("output_format")))
+        return web.json_response({"data": [{"b64_json": base64.b64encode(image).decode()}]})
+
+    async def run():
+        app = web.Application()
+        app.router.add_post("/v1/images/edits" if with_reference else "/v1/images/generations", respond)
+        async with TestServer(app) as server:
+            monkeypatch.setenv("IMAGE_GEN_API_BASE", str(server.make_url("/v1")))
+            monkeypatch.setenv("IMAGE_GEN_API_KEY", "test-image-key")
+            reference = image if with_reference else None
+            await map_generation.generate_map_image(prompt="Town square", reference_bytes=reference)
+            await god_setup._generate_agent_sprite_asset(
+                reference_bytes=reference, reference_filename="resident.png", content_type="image/png",
+                agent_id=1, agent_name="Lee", map_id="the_ville", prompt="Reader", mbti="",
+                appearance={}, image_config={},
+            )
+
+    anyio.run(run)
+    assert requests == [
+        ("gpt-image-2.6-flare", "1536x1024", None, None if with_reference else "png"),
+        ("gpt-image-2.6-flare", "1024x1024", "transparent", "png"),
+    ]
+
+
 def test_agent_studio_character_requires_image_config(monkeypatch, tmp_path):
     _configure_tmp_god(monkeypatch, tmp_path)
     package = _write_test_map_package(tmp_path, "the_ville")

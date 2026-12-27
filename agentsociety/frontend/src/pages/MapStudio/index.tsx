@@ -35,6 +35,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { fetchCustom, resolveAppUrl } from '../../components/fetch';
 import LanguageToggle from '../../components/LanguageToggle';
+import { emptyImageConfig, updateImageConfig } from '../../utils/imageConfig';
 import ValidationPanel from './ValidationPanel';
 import type { MapIssue } from './validation';
 import './style.css';
@@ -105,13 +106,6 @@ type SetupStatus = {
     image_model_config?: Record<string, RedactedConfigValue>;
 };
 
-type ImageConfigForm = {
-    image_api_key: string;
-    image_api_base: string;
-    image_model: string;
-    image_provider: string;
-};
-
 type BrushMode = 'anchor' | 'walkable' | 'blocked';
 
 const fetchJson = async <T,>(url: string, options?: RequestInit): Promise<T> => {
@@ -148,13 +142,6 @@ const localizeName = (location: MapStudioLocation, language: string) => {
 
 const clampTile = (value: number, max: number) => Math.max(0, Math.min(max - 1, Math.round(value)));
 
-const DEFAULT_IMAGE_CONFIG: ImageConfigForm = {
-    image_api_key: '',
-    image_api_base: 'https://api.openai.com/v1',
-    image_model: 'gpt-image-1.5',
-    image_provider: 'openai',
-};
-
 export default function MapStudioPage() {
     const navigate = useNavigate();
     const { t, i18n } = useTranslation();
@@ -179,7 +166,7 @@ export default function MapStudioPage() {
     const [publishing, setPublishing] = useState(false);
     const [imageConfigSaving, setImageConfigSaving] = useState(false);
     const [imageConfigLoading, setImageConfigLoading] = useState(true);
-    const [imageConfig, setImageConfig] = useState<ImageConfigForm>(DEFAULT_IMAGE_CONFIG);
+    const [imageConfig, setImageConfig] = useState(emptyImageConfig);
     const [imageConfigStatus, setImageConfigStatus] = useState({ configured: false, value: '' });
     const [imageConfigExpanded, setImageConfigExpanded] = useState(false);
     const [generationError, setGenerationError] = useState('');
@@ -237,13 +224,7 @@ export default function MapStudioPage() {
             value: apiKey?.value || '',
         });
         if (!syncVisibleFields) return;
-        setImageConfig((current) => ({
-            ...current,
-            image_api_key: '',
-            image_api_base: config.IMAGE_GEN_API_BASE?.value || current.image_api_base || DEFAULT_IMAGE_CONFIG.image_api_base,
-            image_model: config.IMAGE_GEN_MODEL_NAME?.value || current.image_model || DEFAULT_IMAGE_CONFIG.image_model,
-            image_provider: config.IMAGE_GEN_PROVIDER?.value || current.image_provider || DEFAULT_IMAGE_CONFIG.image_provider,
-        }));
+        setImageConfig((current) => updateImageConfig(config, imageConfig, current));
     };
 
     const loadImageStatus = async (syncVisibleFields = true) => {
@@ -268,7 +249,7 @@ export default function MapStudioPage() {
         const payload: Record<string, string> = {
             image_api_base: imageConfig.image_api_base.trim(),
             image_model: imageConfig.image_model.trim(),
-            image_provider: imageConfig.image_provider.trim() || DEFAULT_IMAGE_CONFIG.image_provider,
+            image_provider: imageConfig.image_provider.trim() || emptyImageConfig.image_provider,
         };
         if (imageConfig.image_api_key.trim()) {
             payload.image_api_key = imageConfig.image_api_key.trim();
@@ -450,7 +431,7 @@ export default function MapStudioPage() {
             setPublishMapId(next.map_id);
             setAnchorDirty(false);
             setCollisionStrokes([]);
-            setImageConfig((current) => ({ ...current, image_api_key: '' }));
+            setImageConfig((current) => updateImageConfig({}, imageConfig, current));
             void loadImageStatus(true);
             messageApi.success(copy('messages.generated'));
         } catch (error) {
@@ -570,7 +551,7 @@ export default function MapStudioPage() {
             setPublished(null);
             setAnchorDirty(false);
             setCollisionStrokes([]);
-            setImageConfig((current) => ({ ...current, image_api_key: '' }));
+            setImageConfig((current) => updateImageConfig({}, imageConfig, current));
             void loadImageStatus(true);
             messageApi.success(copy('messages.regenerated'));
         } catch (error) {

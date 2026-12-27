@@ -86,6 +86,8 @@ Windows PowerShell：
 
 服务地址和所选模型需要支持 OpenAI 兼容的聊天补全接口。密钥保存在本地 `.env`，请求会发给你配置的模型服务。实验选择保存在 `.god/current_experiment.json`。还没有模型账户时，可以先体验 [GOD 小镇浏览器回放](https://xiaoluolyg.github.io/GOD/replays/god-town/)。
 
+生成地图和角色图片需要单独配置 `IMAGE_GEN_API_KEY`。如果之前保存了 OpenAI 的 `gpt-image-1.5`，打开 **地图工作台 → 图片模型配置**，将 `IMAGE_GEN_MODEL_NAME` 改为新的默认模型 `gpt-image-2.6-flare`，点击 **保存配置**。使用自定义服务时可以保留该服务的模型名。
+
 之后如果想切换两个内置实验，或创建另一个实验，运行：
 
 ```bash

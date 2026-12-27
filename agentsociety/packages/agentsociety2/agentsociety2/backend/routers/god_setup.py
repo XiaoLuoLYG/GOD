@@ -32,6 +32,7 @@ from agentsociety2.agent.brains.openai_compat import chat_completion_content, ch
 from agentsociety2.config import extract_json
 from agentsociety2.backend.services import agent_packs as agent_pack_service
 from agentsociety2.backend.services import experiment_registry
+from agentsociety2.backend.services.map_generation import IMAGE_MODEL_DEFAULTS as IMAGE_ENV_DEFAULTS
 from agentsociety2.backend.services.map_packages import (
     DEFAULT_MAP_ID,
     MapPackage,
@@ -80,11 +81,6 @@ IMAGE_MODEL_KEYS = (
     "IMAGE_GEN_MODEL_NAME",
     "IMAGE_GEN_PROVIDER",
 )
-IMAGE_ENV_DEFAULTS = {
-    "IMAGE_GEN_API_BASE": "https://api.openai.com/v1",
-    "IMAGE_GEN_MODEL_NAME": "gpt-image-1.5",
-    "IMAGE_GEN_PROVIDER": "openai",
-}
 IMAGE_SENSITIVE_KEYS = {"IMAGE_GEN_API_KEY"}
 AGENT_SPRITE_SIZE = (96, 128)
 AGENT_SPRITE_FRAME_SIZE = (32, 32)
@@ -416,7 +412,7 @@ def _merged_image_env() -> dict[str, str]:
             env[key] = os.environ[key]
     for key, value in _read_env().items():
         if key in IMAGE_MODEL_KEYS:
-            env[key] = value
+            env[key] = value or IMAGE_ENV_DEFAULTS.get(key, "")
     return env
 
 
