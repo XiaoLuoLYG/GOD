@@ -397,6 +397,7 @@ def _write_image_env_values(values: dict[str, str]) -> None:
     filtered = {key: value for key, value in values.items() if key in allowed}
     if not filtered:
         return
+    _validate_image_origin(filtered, _merged_image_env())
     _write_env_values(filtered)
 
 
@@ -1081,6 +1082,7 @@ def _resolve_image_config(image_config: dict[str, Any]) -> dict[str, str]:
     }
     submitted = {key: value for key, value in submitted.items() if value}
     resolved = _merged_image_env()
+    _validate_image_origin(submitted, resolved)
     resolved.update(submitted)
     _validate_env_values(resolved)
     if not resolved.get("IMAGE_GEN_API_KEY", "").strip():
@@ -1177,7 +1179,8 @@ async def _request_openai_sprite_image(
     except asyncio.TimeoutError as exc:
         raise HTTPException(status_code=504, detail="Image model request timed out") from exc
     except aiohttp.ClientError as exc:
-        raise HTTPException(status_code=502, detail=f"Image model request failed: {exc}") from exc
+        sanitized = _sanitize_model_error(str(exc), api_key)
+        raise HTTPException(status_code=502, detail=f"Image model request failed: {sanitized}") from exc
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=502, detail=f"Image model returned invalid JSON: {exc}") from exc
 
@@ -2122,16 +2125,26 @@ def _model_origin(api_base: str) -> tuple[str, str, int] | None:
         return None
 
 
-def _validate_model_origin(api_base: str | None, api_key: str | None, env: dict[str, str]) -> None:
+def _validate_model_origin(
+    api_base: str | None, api_key: str | None, env: dict[str, str], *, prefix: str = "GOD_LLM",
+) -> None:
     api_base = (api_base or "").strip()
     if not api_base:
         return
     origin = _model_origin(api_base)
+    base_key = f"{prefix}_API_BASE"
     if origin is None:
-        raise HTTPException(status_code=400, detail="GOD_LLM_API_BASE must be a valid HTTP or HTTPS URL")
-    saved_base = env.get("GOD_LLM_API_BASE") or ENV_DEFAULTS["GOD_LLM_API_BASE"]
-    if env.get("GOD_LLM_API_KEY") and not (api_key or "").strip() and origin != _model_origin(saved_base):
+        raise HTTPException(status_code=400, detail=f"{base_key} must be a valid HTTP or HTTPS URL")
+    defaults = IMAGE_ENV_DEFAULTS if prefix == "IMAGE_GEN" else ENV_DEFAULTS
+    saved_base = env.get(base_key) or defaults[base_key]
+    if env.get(f"{prefix}_API_KEY") and not (api_key or "").strip() and origin != _model_origin(saved_base):
         raise HTTPException(status_code=400, detail="Enter an API key for the new model service address")
+
+
+def _validate_image_origin(submitted: dict[str, str], saved: dict[str, str]) -> None:
+    _validate_model_origin(
+        submitted.get("IMAGE_GEN_API_BASE"), submitted.get("IMAGE_GEN_API_KEY"), saved, prefix="IMAGE_GEN",
+    )
 
 
 _CONNECTION_PROMPT = "Reply with OK."

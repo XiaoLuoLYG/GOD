@@ -126,7 +126,9 @@ def _submitted_image_env(image_config: dict[str, Any] | None) -> dict[str, str]:
 
 def _image_env(image_config: dict[str, Any] | None = None) -> dict[str, str]:
     env = god_setup._merged_image_env()
-    env.update(_submitted_image_env(image_config))
+    submitted = _submitted_image_env(image_config)
+    god_setup._validate_image_origin(submitted, env)
+    env.update(submitted)
     return env
 
 

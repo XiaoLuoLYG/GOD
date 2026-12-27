@@ -152,8 +152,11 @@ def _draft_meta_path(package_path: Path) -> Path:
 
 
 def _image_config_value(config: dict[str, str] | None, key: str) -> str:
-    if config and config.get(key):
-        return str(config[key]).strip()
+    if config and key in config:
+        value = str(config[key] or "").strip()
+        # A cleared key in the resolved settings must not reactivate a process-level key.
+        if value or key == "IMAGE_GEN_API_KEY":
+            return value
     if os.getenv(key):
         return str(os.environ[key]).strip()
     return IMAGE_MODEL_DEFAULTS.get(key, "")
@@ -491,7 +494,8 @@ async def _download_image_url(url: str, api_key: str) -> bytes:
         async with session.get(url) as response:
             data = await response.read()
             if response.status >= 400:
-                raise HTTPException(status_code=502, detail=f"Image download failed: {data[:400]!r}")
+                sanitized = _sanitize_model_error(data.decode("utf-8", errors="replace"), api_key)
+                raise HTTPException(status_code=502, detail=f"Image download failed: {sanitized[:400]}")
             return data
 
 
@@ -537,13 +541,14 @@ async def _request_openai_image(
             async with session.post(url, **post_kwargs) as response:
                 text = await response.text()
                 if response.status >= 400:
-                    sanitized = re.sub(r"sk-[A-Za-z0-9_\-*.]{8,}", "[redacted-api-key]", text)
+                    sanitized = _sanitize_model_error(text, api_key)
                     raise HTTPException(status_code=502, detail=f"Image model request failed: {sanitized[:800]}")
                 payload = json.loads(text)
     except asyncio.TimeoutError as exc:
         raise HTTPException(status_code=504, detail="Image model request timed out") from exc
     except aiohttp.ClientError as exc:
-        raise HTTPException(status_code=502, detail=f"Image model request failed: {exc}") from exc
+        sanitized = _sanitize_model_error(str(exc), api_key)
+        raise HTTPException(status_code=502, detail=f"Image model request failed: {sanitized[:800]}") from exc
 
     item = (payload.get("data") or [{}])[0]
     if isinstance(item, dict) and item.get("b64_json"):
