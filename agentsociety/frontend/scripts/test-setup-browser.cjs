@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict')
 const { join } = require('node:path')
 const test = require('node:test')
+require('./test-agent-builder-browser.cjs')
 const { chromium } = require('playwright-core')
 
 test('Setup keeps the selected runtime when a reload and a failed launch overlap', async t => {

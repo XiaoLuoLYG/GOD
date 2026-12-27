@@ -425,7 +425,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     const [hypothesisId, setHypothesisId] = useState(explicitHypothesisId || '1');
     const [experimentId, setExperimentId] = useState(explicitExperimentId || '1');
     const [configPath, setConfigPath] = useState('');
-    const [config, setConfig] = useState<InitConfigPayload | null>(null);
+    const [draft, setDraft] = useState<{ target: string; config: InitConfigPayload }>();
     const [experimentContext, setExperimentContext] = useState<UnknownRecord | null>(null);
     const [mapId, setMapId] = useState('the_ville');
     const [mapLocations, setMapLocations] = useState<AgentStudioLocation[]>([]);
@@ -440,6 +440,8 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     const [importContent, setImportContent] = useState('');
     const [importMode, setImportMode] = useState<'append' | 'replace'>('append');
     const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+    const [readingImport, setReadingImport] = useState(false);
+    const importRevision = React.useRef(0);
     const [agentPackModalOpen, setAgentPackModalOpen] = useState(false);
     const [agentPacks, setAgentPacks] = useState<AgentPackSummary[]>([]);
     const [agentPacksLoading, setAgentPacksLoading] = useState(false);
@@ -448,6 +450,13 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     const [agentPackLocationOverrides, setAgentPackLocationOverrides] = useState<Record<string, string>>({});
     const [agentPackZipImportOpen, setAgentPackZipImportOpen] = useState(false);
 
+    const endpointBase = `/api/v1/experiment-configs/${encodeURIComponent(hypothesisId)}/${encodeURIComponent(experimentId)}`;
+    const query = `workspace_path=${encodeURIComponent(workspacePath)}`;
+    const initUrl = `${endpointBase}/init?${query}`;
+    // Keep the draft if a field is changed and then restored. Only its own target can use it.
+    const targetChanged = draft !== undefined && draft.target !== initUrl;
+    const config = !loading && !targetChanged && draft ? draft.config : null;
+    const setConfig = (value: InitConfigPayload) => setDraft({ target: initUrl, config: value });
     const agents = config?.agents ?? EMPTY_AGENTS;
     const hasExplicitContext = Boolean(explicitWorkspacePath && explicitHypothesisId && explicitExperimentId);
     const duplicateIds = useMemo(() => getDuplicateIds(agents), [agents]);
@@ -487,8 +496,6 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
         ));
     }, [selectedAgentPack, mapLocations]);
 
-    const endpointBase = `/api/v1/experiment-configs/${encodeURIComponent(hypothesisId)}/${encodeURIComponent(experimentId)}`;
-    const query = `workspace_path=${encodeURIComponent(workspacePath)}`;
     const jsonPreviewText = (value: unknown, maxLength?: number) => {
         const text = jsonStringify(value);
         return maxLength ? shortJson(value, maxLength) : text;
@@ -525,7 +532,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
         setLoading(true);
         try {
             updateUrlState();
-            const response = await fetchCustom(`${endpointBase}/init?${query}`);
+            const response = await fetchCustom(initUrl);
             if (!response.ok) {
                 throw new Error(await response.text());
             }
@@ -589,10 +596,10 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     }, [agentPackModalOpen, config, mapId, t]);
 
     const persistConfig = async (targetConfig: InitConfigPayload | null = config) => {
-        if (!targetConfig) return false;
+        if (!config || !targetConfig) return false;
         setSaving(true);
         try {
-            const response = await fetchCustom(`${endpointBase}/init?${query}`, {
+            const response = await fetchCustom(initUrl, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(targetConfig),
@@ -872,11 +879,38 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
         setConfig(syncEnvForAgents(config, nextAgents));
     };
 
+    const invalidateImportPreview = () => {
+        setImportPreview(null);
+        setReadingImport(false);
+        return ++importRevision.current;
+    };
+
+    const closeImport = () => {
+        invalidateImportPreview();
+        setImportModalOpen(false);
+    };
+
+    const readImportFile = async (file: File) => {
+        const revision = invalidateImportPreview();
+        setReadingImport(true);
+        try {
+            const text = await file.text();
+            if (revision === importRevision.current) setImportContent(text);
+        } catch (error) {
+            if (revision !== importRevision.current) return;
+            message.error(t('agentBuilder.messages.previewFailed', { error: error instanceof Error ? error.message : String(error) }));
+        } finally {
+            if (revision === importRevision.current) setReadingImport(false);
+        }
+    };
+
     const previewImport = async () => {
+        if (!config || readingImport) return;
         if (!importContent.trim()) {
             message.warning(t('agentBuilder.messages.importContentRequired'));
             return;
         }
+        const revision = invalidateImportPreview();
         try {
             const response = await fetchCustom(`${endpointBase}/agents/import-preview?${query}`, {
                 method: 'POST',
@@ -887,15 +921,17 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                 throw new Error(await response.text());
             }
             const payload = await response.json();
+            if (revision !== importRevision.current) return;
             setImportPreview(payload);
             message.success(t('agentBuilder.messages.previewReady', { valid: payload.valid_count, invalid: payload.invalid_count }));
         } catch (error) {
+            if (revision !== importRevision.current) return;
             message.error(t('agentBuilder.messages.previewFailed', { error: error instanceof Error ? error.message : String(error) }));
         }
     };
 
     const applyImport = async () => {
-        if (!importPreview) return;
+        if (!config || !importPreview || saving) return;
         const validAgents = importPreview.rows
             .filter((row) => row.valid && row.agent)
             .map((row) => row.agent as AgentRecord);
@@ -903,6 +939,15 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             message.warning(t('agentBuilder.messages.noValidRows'));
             return;
         }
+        setSaving(true);
+        try {
+            await saveImportedAgents(validAgents);
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const saveImportedAgents = async (validAgents: AgentRecord[]) => {
         try {
             const response = await fetchCustom(`${endpointBase}/agents/apply?${query}`, {
                 method: 'POST',
@@ -919,8 +964,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             const payload = await response.json();
             setConfig(payload.config);
             setConfigPath(payload.path);
-            setImportModalOpen(false);
-            setImportPreview(null);
+            closeImport();
             setImportContent('');
             if (payload.warnings?.length) {
                 message.warning(payload.warnings.join(' '));
@@ -1023,7 +1067,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                 extra={
                     <Space wrap>
                         <LanguageToggle />
-                        <Button icon={<FolderOpenOutlined />} onClick={loadConfig} loading={loading}>
+                        <Button icon={<FolderOpenOutlined />} onClick={loadConfig} loading={loading} disabled={saving}>
                             {t('agentBuilder.actions.load')}
                         </Button>
                         <Button
@@ -1042,6 +1086,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={24} lg={12}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.workspace')}
+                                readOnly={embedded || saving}
                                 value={workspacePath}
                                 onChange={(event) => setWorkspacePath(event.target.value)}
                                 placeholder="/path/to/workspace"
@@ -1050,6 +1095,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={12} lg={6}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.hypothesis')}
+                                readOnly={embedded || saving}
                                 value={hypothesisId}
                                 onChange={(event) => setHypothesisId(event.target.value)}
                             />
@@ -1057,12 +1103,17 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={12} lg={6}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.experiment')}
+                                readOnly={embedded || saving}
                                 value={experimentId}
                                 onChange={(event) => setExperimentId(event.target.value)}
                             />
                         </Col>
                     </Row>
 
+                    {targetChanged && !loading && (
+                        <Alert type="warning" showIcon style={{ marginTop: 12 }}
+                            message={t('agentBuilder.messages.targetChanged')} />
+                    )}
                     {configPath && (
                         <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>
                             {t('agentBuilder.messages.loadedFrom')} <Text code>{configPath}</Text>
@@ -1075,7 +1126,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Button type="primary" icon={<PlusOutlined />} onClick={openCreateAgent} disabled={!config}>
                             {t('agentBuilder.actions.addAgent')}
                         </Button>
-                        <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)} disabled={!config}>
+                        <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)} disabled={!config || saving}>
                             {t('agentBuilder.actions.batchImport')}
                         </Button>
                         <Button icon={<ImportOutlined />} onClick={() => setAgentPackModalOpen(true)} disabled={!config}>
@@ -1127,11 +1178,14 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             <Modal
                 title={t('agentBuilder.import.title')}
                 open={importModalOpen}
-                onCancel={() => setImportModalOpen(false)}
+                closable={!saving}
+                keyboard={!saving}
+                maskClosable={!saving}
+                onCancel={closeImport}
                 footer={[
-                    <Button key="cancel" onClick={() => setImportModalOpen(false)}>{t('agentBuilder.actions.cancel')}</Button>,
-                    <Button key="preview" onClick={previewImport}>{t('agentBuilder.actions.preview')}</Button>,
-                    <Button key="apply" type="primary" disabled={!importPreview?.valid_count} onClick={applyImport}>
+                    <Button key="cancel" disabled={saving} onClick={closeImport}>{t('agentBuilder.actions.cancel')}</Button>,
+                    <Button key="preview" disabled={saving || readingImport} onClick={previewImport}>{t('agentBuilder.actions.preview')}</Button>,
+                    <Button key="apply" type="primary" loading={saving} disabled={!config || !importPreview?.valid_count} onClick={applyImport}>
                         {t('agentBuilder.actions.applyValidRows')}
                     </Button>,
                 ]}
@@ -1146,22 +1200,26 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                     />
                     <Row gutter={12}>
                         <Col span={12}>
-                            <Radio.Group value={importFormat} onChange={(event) => setImportFormat(event.target.value)}>
+                            <Radio.Group value={importFormat} disabled={saving} onChange={(event) => {
+                                invalidateImportPreview();
+                                setImportFormat(event.target.value);
+                            }}>
                                 <Radio.Button value="auto">{t('agentBuilder.import.auto')}</Radio.Button>
                                 <Radio.Button value="csv">CSV</Radio.Button>
                                 <Radio.Button value="json">JSON</Radio.Button>
                             </Radio.Group>
                         </Col>
                         <Col span={12} style={{ textAlign: 'right' }}>
-                            <Radio.Group value={importMode} onChange={(event) => setImportMode(event.target.value)}>
+                            <Radio.Group value={importMode} disabled={saving} onChange={(event) => setImportMode(event.target.value)}>
                                 <Radio.Button value="append">{t('agentBuilder.import.append')}</Radio.Button>
                                 <Radio.Button value="replace">{t('agentBuilder.import.replace')}</Radio.Button>
                             </Radio.Group>
                         </Col>
                     </Row>
                     <Upload.Dragger
+                        disabled={saving}
                         beforeUpload={(file) => {
-                            file.text().then(setImportContent);
+                            void readImportFile(file);
                             return false;
                         }}
                         maxCount={1}
@@ -1172,8 +1230,12 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                     </Upload.Dragger>
                     <Input.TextArea
                         rows={10}
+                        readOnly={saving}
                         value={importContent}
-                        onChange={(event) => setImportContent(event.target.value)}
+                        onChange={(event) => {
+                            invalidateImportPreview();
+                            setImportContent(event.target.value);
+                        }}
                         placeholder={t('agentBuilder.import.contentPlaceholder')}
                         spellCheck={false}
                     />

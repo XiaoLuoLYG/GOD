@@ -162,6 +162,7 @@ export default {
     messages: {
         classesLoadFailed: '无法加载智能体类型。',
         requiredPath: '请填写工作区、假设 ID 和实验 ID。',
+        targetChanged: '请先加载所选实验，再编辑或保存。还原上方的选项即可回到原草稿。',
         loaded: 'init_config.json 已加载。',
         loadFailed: '加载 init_config 失败：{{error}}',
         saved: 'init_config.json 已保存。',

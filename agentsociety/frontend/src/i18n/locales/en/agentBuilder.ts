@@ -162,6 +162,7 @@ export default {
     messages: {
         classesLoadFailed: 'Agent classes could not be loaded.',
         requiredPath: 'Please provide workspace path, hypothesis ID, and experiment ID.',
+        targetChanged: 'Load the selected experiment before editing or saving. Restore the previous fields to return to your draft.',
         loaded: 'init_config.json loaded.',
         loadFailed: 'Failed to load init config: {{error}}',
         saved: 'init_config.json saved.',
