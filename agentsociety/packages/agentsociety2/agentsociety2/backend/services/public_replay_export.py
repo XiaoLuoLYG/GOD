@@ -632,7 +632,7 @@ def _export_map_package(
     for index, tileset in enumerate(exported_tiled.get("tilesets", []) or []):
         if not isinstance(tileset, dict) or not tileset.get("image"):
             continue
-        source = tileset_image_path(package, index)
+        source = tileset_image_path(package, index, tiled_map=tiled_map)
         filename = f"tileset-{index}{source.suffix or '.png'}"
         shutil.copy2(source, assets_dir / filename)
         tileset["image"] = f"assets/{filename}"
