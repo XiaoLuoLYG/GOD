@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 from pathlib import Path, PureWindowsPath
@@ -179,6 +180,7 @@ def _stage_dependencies(package_path: Path, *, agentsociety_root: Path) -> None:
 
 
 def _install_dependencies(package_path: Path, *, agentsociety_root: Path) -> None:
+    pending: dict[Path, map_packages.MapPackage | agent_packs.AgentPack] = {}
     for maps_dir in (package_path / "dependencies" / "maps", package_path / "maps"):
         if not maps_dir.exists():
             continue
@@ -188,9 +190,7 @@ def _install_dependencies(package_path: Path, *, agentsociety_root: Path) -> Non
                 continue
             package = map_packages.load_map_package_by_manifest(manifest)
             target = map_packages.maps_root(agentsociety_root) / package.map_id
-            if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(package.package_path, target)
+            pending.setdefault(target, package)
     for packs_dir in (package_path / "dependencies" / "agent_packs", package_path / "agent_packs"):
         if not packs_dir.exists():
             continue
@@ -200,9 +200,19 @@ def _install_dependencies(package_path: Path, *, agentsociety_root: Path) -> Non
                 continue
             package = agent_packs.load_agent_pack_by_manifest(manifest)
             target = agent_packs.agent_packs_root(agentsociety_root) / package.pack_id
-            if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(package.package_path, target)
+            pending.setdefault(target, package)
+
+    # A retry skips installed dependencies. Finish every copy before exposing any of them.
+    with ExitStack() as installs:
+        for target, dependency in pending.items():
+            if target.exists():
+                continue
+            if not dependency.validation.ok:
+                raise ValueError(f"Invalid dependency {target.name}: {dependency.validation.errors}")
+            incoming = installs.enter_context(package_archives.staged_install(
+                target, overwrite=False, conflict=f"Dependency already exists: {target.name}",
+            ))
+            shutil.copytree(dependency.package_path, incoming)
 
 
 def _load_init_config(package_path: Path) -> dict[str, Any]:
