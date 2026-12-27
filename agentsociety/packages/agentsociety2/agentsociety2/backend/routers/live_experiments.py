@@ -15,7 +15,7 @@ import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal, NotRequired, Optional, TypedDict
 from uuid import uuid4
 
 import yaml
@@ -93,10 +93,33 @@ def _default_intervene_target() -> AskTarget:
     return AskTarget(type="all_agents")
 
 
+InterventionMode = Literal["auto", "direct_environment", "agent_mediated"]
+
+
+class InterventionReceipt(TypedDict):
+    """What the operator call observed, without inferring an agent decision or arrival."""
+
+    agent_id: NotRequired[int]
+    execution_mode: Literal["direct_environment", "agent_mediated", "society"]
+    operation: Literal[
+        "move_agent",
+        "queue_intervention",
+        "ask",
+        "publish_operator_event",
+        "publish_event",
+        "intervene",
+    ]
+    outcome: Literal["accepted", "rejected", "unknown", "queued", "returned"]
+
+
 class InterveneRequest(BaseModel):
     instruction: str = Field(..., min_length=1)
     target: AskTarget = Field(default_factory=_default_intervene_target)
     response_language: Literal["zh", "en"] = "zh"
+    execution_mode: InterventionMode = Field(
+        "auto",
+        description="For agent targets, optionally require direct movement or next-step queueing.",
+    )
 
 
 class CommandResponse(BaseModel):
@@ -619,6 +642,10 @@ class LiveExperimentSession:
         )
 
     async def intervene(self, request: InterveneRequest) -> CommandResponse:
+        # The response, SQLite row and Markdown artifact all use this target.
+        receipts: list[InterventionReceipt] = []
+        target = request.target.model_dump(exclude_none=True)
+        target.update(requested_mode=request.execution_mode, receipts=receipts)
         return await self._run_interaction(
             command_type="intervene",
             busy_status="intervening",
@@ -628,8 +655,10 @@ class LiveExperimentSession:
                 request.instruction,
                 request.target,
                 request.response_language,
+                execution_mode=request.execution_mode,
+                receipts=receipts,
             ),
-            metadata={"target": request.target.model_dump(exclude_none=True)},
+            metadata={"target": target},
         )
 
     def _select_agents(
@@ -759,7 +788,12 @@ class LiveExperimentSession:
         instruction: str,
         target: AskTarget,
         response_language: Literal["zh", "en"] = "zh",
+        *,
+        execution_mode: InterventionMode = "auto",
+        receipts: list[InterventionReceipt] | None = None,
     ) -> str:
+        if receipts is None:
+            receipts = []
         intervention_prompt = instruction
         if response_language == "en":
             intervention_prompt = (
@@ -768,12 +802,18 @@ class LiveExperimentSession:
                 "the simulation facts and proper names."
             )
         if target.type == "society":
+            if execution_mode != "auto":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Explicit intervention modes require agent, agents or all_agents.",
+                )
             agents = self._select_agents(society, AskTarget(type="all_agents"))
             moved = await self._apply_targeted_movement_intervention(
                 society,
                 instruction,
                 agents,
                 response_language,
+                receipts=receipts,
             )
             if moved:
                 return moved
@@ -781,10 +821,18 @@ class LiveExperimentSession:
                 society,
                 instruction,
                 response_language,
+                receipts=receipts,
             )
             if applied:
                 return applied
             result = await society.intervene(intervention_prompt)
+            receipts.append(
+                {
+                    "execution_mode": "society",
+                    "operation": "intervene",
+                    "outcome": "returned",
+                }
+            )
             if response_language == "en":
                 return "Intervention accepted and processed by the simulation system."
             return result
@@ -796,15 +844,35 @@ class LiveExperimentSession:
                 detail="No agents matched intervene target",
             )
 
-        direct_move_agents = [
-            agent for agent in agents if not getattr(agent, "uses_resident_session", False)
-        ]
-        moved = await self._apply_targeted_movement_intervention(
-            society,
-            instruction,
-            direct_move_agents,
-            response_language,
-        )
+        moved = ""
+        if execution_mode == "agent_mediated":
+            # Validate the whole selection before queueing the first instruction.
+            if any(not callable(getattr(agent, "queue_intervention", None)) for agent in agents):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Every selected agent must support queue_intervention.",
+                )
+        else:
+            direct_move_agents = [
+                agent
+                for agent in agents
+                if execution_mode == "direct_environment"
+                or not getattr(agent, "uses_resident_session", False)
+            ]
+            moved = await self._apply_targeted_movement_intervention(
+                society,
+                instruction,
+                direct_move_agents,
+                response_language,
+                receipts=receipts,
+            )
+            if execution_mode == "direct_environment":
+                if not moved:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Direct movement requires a movement instruction and an environment with move_agent.",
+                    )
+                return moved
         if moved:
             agents = [agent for agent in agents if getattr(agent, "uses_resident_session", False)]
             if not agents:
@@ -817,12 +885,28 @@ class LiveExperimentSession:
                 queued = queue_fn(instruction)
                 if asyncio.iscoroutine(queued):
                     queued = await queued
+                receipts.append(
+                    {
+                        "agent_id": int(agent.id),
+                        "execution_mode": "agent_mediated",
+                        "operation": "queue_intervention",
+                        "outcome": "queued",
+                    }
+                )
                 results.append(
                     f"{agent.name} (agent_id={agent.id}): "
                     f"{'queued for the next step.' if response_language == 'en' else queued}"
                 )
             else:
                 answer = await agent.ask(intervention_prompt, readonly=False)
+                receipts.append(
+                    {
+                        "agent_id": int(agent.id),
+                        "execution_mode": "agent_mediated",
+                        "operation": "ask",
+                        "outcome": "returned",
+                    }
+                )
                 results.append(
                     f"{agent.name} (agent_id={agent.id}): "
                     f"{'intervention delivered.' if response_language == 'en' else answer}"
@@ -834,15 +918,12 @@ class LiveExperimentSession:
             return (
                 f"Intervention accepted and delivered to "
                 f"{self._describe_ask_target(target, agents, response_language)}.\n"
-                "Manual mode does not advance the simulation. Use Run Step or Auto; "
-                "the intervention will be applied on the next step and recorded in replay.\n\n"
-                + "\n".join(results)
+                "Use Run Step or Auto to advance the simulation and check later replay frames "
+                "for the outcome.\n\n" + "\n".join(results)
             )
         return (
             f"已接收干预，并投递给 {self._describe_ask_target(target, agents)}。\n"
-            "手动模式下不会自动执行下一步；请点击 Run Step 或开启 Auto 后，"
-            "该干预会进入后续 step 并写入 replay。\n\n"
-            + "\n".join(results)
+            "请点击 Run Step 或开启 Auto 推进模拟，在后续回放中查看结果。\n\n" + "\n".join(results)
         )
 
     async def _apply_targeted_movement_intervention(
@@ -851,6 +932,8 @@ class LiveExperimentSession:
         instruction: str,
         agents: list[Any],
         response_language: Literal["zh", "en"] = "zh",
+        *,
+        receipts: list[InterventionReceipt],
     ) -> str:
         location = self._extract_movement_location(instruction)
         if not location or not agents:
@@ -877,26 +960,30 @@ class LiveExperimentSession:
             agent_id=int(agents[0].id) if len(agents) == 1 else None,
         )
         if response_language == "en":
-            lines = [
+            header = [
                 f"Recognized a gather or movement intervention. Started environment pathfinding to: {location}",
                 f"Target: {self._describe_ask_target(movement_target, agents, response_language)}",
                 "Run Step or Auto will advance the route and record it in replay; a sufficiently large tick may arrive within the same step.",
                 "",
             ]
         else:
-            lines = [
+            header = [
                 f"已识别为集合/移动干预，直接调用环境寻路到：{location}",
                 f"目标: {self._describe_ask_target(movement_target, agents)}",
                 "下一次 Run Step/Auto 会推进路径并写入 replay；若 tick 足够大，会在同一个 step 内到达。",
                 "",
             ]
+        lines: list[str] = []
         ok_count = 0
         for agent in agents:
             move_agent = getattr(move_env, "move_agent")
             result = move_agent(agent_id=int(agent.id), location=location)
             if asyncio.iscoroutine(result):
                 result = await result
-            if isinstance(result, dict) and result.get("ok") is True:
+            ok = result.get("ok") if isinstance(result, dict) else None
+            outcome: Literal["accepted", "rejected", "unknown"]
+            if ok is True:
+                outcome = "accepted"
                 ok_count += 1
                 destination = (
                     result.get("location_id") or result.get("location")
@@ -908,22 +995,35 @@ class LiveExperimentSession:
                     f"{destination}, "
                     f"path_length={result.get('path_length', 'unknown')}"
                 )
+            elif ok is False:
+                outcome = "rejected"
+                detail = (
+                    "move did not start." if response_language == "en" else f"移动失败：{result}"
+                )
+                lines.append(f"{agent.name} (agent_id={agent.id}): {detail}")
             else:
-                if response_language == "en":
-                    lines.append(f"{agent.name} (agent_id={agent.id}): move did not start.")
-                else:
-                    lines.append(
-                        f"{agent.name} (agent_id={agent.id}): move failed: {result}"
-                    )
+                outcome = "unknown"
+                detail = (
+                    "movement unconfirmed." if response_language == "en" else "未确认移动结果。"
+                )
+                lines.append(f"{agent.name} (agent_id={agent.id}): {detail}")
+            receipts.append(
+                {
+                    "agent_id": int(agent.id),
+                    "execution_mode": "direct_environment",
+                    "operation": "move_agent",
+                    "outcome": outcome,
+                }
+            )
 
         if ok_count == 0:
-            lines.insert(
-                1,
-                "No agents started moving; check that the location name is a location or alias in the map manifest."
+            summary = (
+                f"No movement confirmed to {location}. Check the location and route."
                 if response_language == "en"
-                else "没有 agent 成功开始移动；请检查地点名称是否是地图 manifest 中的 location/alias。",
+                else f"未确认有角色开始前往{location}。请检查地点和路线。"
             )
-        return "\n".join(lines)
+            header = [summary, ""]
+        return "\n".join(header + lines)
 
     def _extract_movement_location(self, instruction: str) -> str:
         text = " ".join(str(instruction or "").split())
@@ -975,6 +1075,8 @@ class LiveExperimentSession:
         society: AgentSociety,
         instruction: str,
         response_language: Literal["zh", "en"] = "zh",
+        *,
+        receipts: list[InterventionReceipt],
     ) -> str:
         env_router = getattr(society, "_env_router", None)
         env_modules = getattr(env_router, "env_modules", None)
@@ -982,17 +1084,15 @@ class LiveExperimentSession:
             return ""
 
         for env_module in env_modules:
-            publish_event = getattr(env_module, "publish_operator_event", None)
+            publisher: Literal["publish_operator_event", "publish_event"] = "publish_operator_event"
+            publish_event = getattr(env_module, publisher, None)
             if not callable(publish_event):
-                publish_event = getattr(env_module, "publish_event", None)
+                publisher = "publish_event"
+                publish_event = getattr(env_module, publisher, None)
             if not callable(publish_event):
                 continue
 
-            severity = (
-                "emergency"
-                if self._looks_like_emergency(instruction)
-                else "info"
-            )
+            severity = "emergency" if self._looks_like_emergency(instruction) else "info"
             result = publish_event(
                 event=instruction,
                 severity=severity,
@@ -1001,6 +1101,13 @@ class LiveExperimentSession:
             )
             if asyncio.iscoroutine(result):
                 result = await result
+            receipts.append(
+                {
+                    "execution_mode": "direct_environment",
+                    "operation": publisher,
+                    "outcome": "returned",
+                }
+            )
             if response_language == "en":
                 return (
                     "Submitted the system intervention as a public environment event. "

@@ -5,12 +5,18 @@ import sqlite3
 from datetime import datetime
 from types import SimpleNamespace
 
+import pytest
+from fastapi import HTTPException
+
 from agentsociety2.backend.routers.live_experiments import (
     AskRequest,
     AskTarget,
+    InterveneRequest,
     LiveExperimentSession,
     _read_replay_tail,
 )
+from agentsociety2.backend.services.public_replay_export import load_operator_commands
+from agentsociety2.storage import ReplayWriter
 
 
 class FakeAgent:
@@ -348,6 +354,195 @@ async def _system_intervene_hides_non_english_model_result_in_english_ui(tmp_pat
         "Record this operator check.\n\n"
         "Process this intervention and respond in English only. Preserve "
         "the simulation facts and proper names."
+    ]
+
+
+def _intervention_session(tmp_path, agents, *modules):
+    session = LiveExperimentSession(
+        workspace_path=tmp_path, hypothesis_id="demo", experiment_id="1", default_tick=1
+    )
+    session.status = "waiting"
+    session.society = SimpleNamespace(
+        step_count=1,
+        current_time=datetime(2026, 5, 31, 9, 30),
+        _agents=agents,
+        _env_router=SimpleNamespace(env_modules=list(modules)),
+    )
+    return session
+
+
+@pytest.mark.parametrize(
+    "mode,operation,outcome",
+    [
+        ("direct_environment", "move_agent", "accepted"),
+        ("agent_mediated", "queue_intervention", "queued"),
+    ],
+)
+def test_intervention_receipts_survive_replay_and_artifact_reads(
+    tmp_path, mode, operation, outcome
+):
+    agent = FakeInterventionAgent(1, "Alice")
+    env = FakeMoveEnv()
+    session = _intervention_session(tmp_path, [agent], env)
+    request = InterveneRequest(
+        instruction="Move to library.",
+        target=AskTarget(type="agent", agent_id=1),
+        execution_mode=mode,
+        response_language="en",
+    )
+    db = session.run_dir / "sqlite.db"
+
+    async def run():
+        session.run_dir.mkdir(parents=True, exist_ok=True)
+        session.replay_writer = ReplayWriter(db)
+        await session.replay_writer.init()
+        try:
+            return await session.intervene(request)
+        finally:
+            await session.replay_writer.close()
+
+    response = asyncio.run(run())
+    assert env.calls == ([(1, "library")] if mode == "direct_environment" else [])
+    assert agent.queued == ([request.instruction] if mode == "agent_mediated" else [])
+    assert response.target == {
+        "type": "agent",
+        "agent_id": 1,
+        "requested_mode": mode,
+        "receipts": [
+            {"agent_id": 1, "execution_mode": mode, "operation": operation, "outcome": outcome}
+        ],
+    }
+    [row] = load_operator_commands(session.run_dir)
+    assert row["command_id"] == response.command_id
+    assert row["target"] == response.target
+    db.rename(db.with_suffix(".bak"))
+    [artifact] = load_operator_commands(session.run_dir)
+    assert artifact["target"] == response.target
+
+
+def test_auto_intervention_records_each_route_and_a_rejected_move(tmp_path):
+    agent = FakeInterventionAgent(1, "Alice")
+    resident = FakeInterventionAgent(2, "Bob")
+    resident.uses_resident_session = True
+    calls = []
+
+    async def move_agent(agent_id, location):
+        calls.append((agent_id, location))
+        return {"ok": False, "error": "unreachable", "extra": "internal state"}
+
+    session = _intervention_session(
+        tmp_path, [agent, resident], SimpleNamespace(move_agent=move_agent)
+    )
+    response = asyncio.run(
+        session.intervene(
+            InterveneRequest(
+                instruction="Move to library.",
+                response_language="en",
+            )
+        )
+    )
+    assert calls == [(1, "library")]
+    assert agent.queued == [] and resident.queued == ["Move to library."]
+    assert response.target["requested_mode"] == "auto"
+    assert response.target["receipts"] == [
+        {
+            "agent_id": 1,
+            "execution_mode": "direct_environment",
+            "operation": "move_agent",
+            "outcome": "rejected",
+        },
+        {
+            "agent_id": 2,
+            "execution_mode": "agent_mediated",
+            "operation": "queue_intervention",
+            "outcome": "queued",
+        },
+    ]
+    assert "Started environment pathfinding" not in response.result
+
+
+@pytest.mark.parametrize(
+    "mode,instruction,target,has_env",
+    [
+        ("direct_environment", "Record a note.", "all_agents", True),
+        ("direct_environment", "Move to library.", "all_agents", False),
+        ("agent_mediated", "Move to library.", "all_agents", True),
+        ("agent_mediated", "Move to library.", "society", True),
+        ("direct_environment", "Move to library.", "society", True),
+    ],
+)
+def test_explicit_intervention_never_falls_back_to_another_route(
+    tmp_path, mode, instruction, target, has_env
+):
+    queue = FakeInterventionAgent(2, "Bob")
+    immediate = FakeAgent()
+    env = FakeMoveEnv()
+    modules = [env] if has_env else []
+    session = _intervention_session(tmp_path, [queue, immediate], *modules)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            session.intervene(
+                InterveneRequest(
+                    instruction=instruction,
+                    target=AskTarget(type=target),
+                    execution_mode=mode,
+                )
+            )
+        )
+    assert error.value.status_code == 400
+    assert session.status == "waiting"
+    assert not env.calls and not queue.queued and not immediate.ask_calls
+
+
+def test_auto_intervention_distinguishes_immediate_calls_from_queueing(tmp_path):
+    session = _intervention_session(tmp_path, [FakeAgent()])
+    response = asyncio.run(session.intervene(InterveneRequest(instruction="Check in.")))
+    assert response.target["receipts"] == [
+        {
+            "agent_id": 1,
+            "execution_mode": "agent_mediated",
+            "operation": "ask",
+            "outcome": "returned",
+        }
+    ]
+
+
+def test_auto_intervention_does_not_guess_an_unknown_move_result(tmp_path):
+    agent = FakeInterventionAgent(1, "Alice")
+    env = SimpleNamespace(move_agent=lambda **kwargs: None)
+    session = _intervention_session(tmp_path, [agent], env)
+    request = InterveneRequest(instruction="前往图书馆", target=AskTarget(type="society"))
+    response = asyncio.run(session.intervene(request))
+    assert response.target["receipts"] == [
+        {
+            "agent_id": 1,
+            "execution_mode": "direct_environment",
+            "operation": "move_agent",
+            "outcome": "unknown",
+        }
+    ]
+    assert not agent.queued
+    assert "move failed" not in response.result
+
+
+@pytest.mark.parametrize("publisher", ["publish_operator_event", "publish_event"])
+def test_auto_society_intervention_records_only_the_observed_call(tmp_path, publisher):
+    module = SimpleNamespace(**{publisher: lambda **kw: {}})
+    session = _intervention_session(tmp_path, [], module)
+    request = InterveneRequest(instruction="Record a note.", target=AskTarget(type="society"))
+    event = asyncio.run(session.intervene(request))
+    assert event.target["receipts"] == [
+        {"execution_mode": "direct_environment", "operation": publisher, "outcome": "returned"}
+    ]
+
+    async def delegate(prompt):
+        return "ok"
+
+    session.society._env_router.env_modules.clear()
+    session.society.intervene = delegate
+    delegated = asyncio.run(session.intervene(request))
+    assert delegated.target["receipts"] == [
+        {"execution_mode": "society", "operation": "intervene", "outcome": "returned"}
     ]
 
 

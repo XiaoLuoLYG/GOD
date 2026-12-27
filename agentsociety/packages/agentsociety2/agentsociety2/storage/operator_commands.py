@@ -60,7 +60,7 @@ def operator_command_columns() -> list[ColumnDef]:
             "JSON",
             nullable=False,
             logical_type="json",
-            description="Normalized command target payload.",
+            description="Command target. Live interventions may include requested_mode and per-call receipts.",
         ),
         ColumnDef(
             "result",
