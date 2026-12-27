@@ -540,7 +540,7 @@ class LiveExperimentSession:
                 raise
             except asyncio.TimeoutError as exc:
                 timeout_error = TimeoutError(
-                    f"Live run-step timed out after {self._step_timeout:.0f}s. "
+                    f"Live run-step timed out after {self._step_timeout:g}s. "
                     "The downstream agent service did not return a complete step."
                 )
                 await self._mark_failed(timeout_error)
@@ -1276,7 +1276,7 @@ class LiveExperimentSession:
                     raise
                 except asyncio.TimeoutError:
                     timeout_error = TimeoutError(
-                        f"Live auto step timed out after {self._step_timeout:.0f}s. "
+                        f"Live auto step timed out after {self._step_timeout:g}s. "
                         "The downstream agent service did not return a complete step."
                     )
                     await self._mark_failed(timeout_error)

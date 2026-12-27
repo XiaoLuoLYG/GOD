@@ -65,9 +65,12 @@ def test_failed_init_is_closed_and_retry_initializes_a_new_resident(experiment, 
 
 
 @pytest.mark.parametrize("auto", [False, True])
-def test_failed_step_releases_runtime_before_retry(experiment, monkeypatch, auto):
+def test_timed_out_step_releases_runtime_before_retry(experiment, monkeypatch, auto):
     first, second = resident(), resident()
-    first.step.side_effect = [None, RuntimeError("step failed")]
+
+    async def stall(*args):
+        await asyncio.Event().wait()
+
     monkeypatch.setattr(
         live.ExperimentRunner, "_create_agents", Mock(side_effect=[[first], [second]])
     )
@@ -77,14 +80,18 @@ def test_failed_step_releases_runtime_before_retry(experiment, monkeypatch, auto
         old = await manager.get_or_create(**experiment)
         writer = old.replay_writer
         ready = await old.run_step()
+        old._step_timeout = 0.1
+        first.step.side_effect = stall
         if auto:
             await old.set_auto(live.AutoRequest(max_steps=1))
             await old._auto_task
         else:
-            with pytest.raises(RuntimeError, match="step failed"):
+            with pytest.raises(HTTPException) as error:
                 await old.run_step()
+            assert error.value.status_code == 504
         failed = old.to_status()
         assert failed.status == "failed"
+        assert "timed out after 0.1s" in failed.error
         assert failed.step_count == 1 and failed.simulation_time == ready.simulation_time
         assert not failed.auto_running
         assert not json.loads(old.pid_file.read_text())["auto_running"]
