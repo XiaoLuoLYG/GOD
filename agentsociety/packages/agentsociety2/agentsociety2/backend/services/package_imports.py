@@ -26,6 +26,7 @@ class PackagePreview:
     conflict: bool
     install_path: str
     created_at: float
+    experiment_id: str | None = None
 
 
 _PREVIEWS: dict[str, PackagePreview] = {}
@@ -49,18 +50,16 @@ def create_preview(
         package_path = _find_package_path(staging)
         if package_path is None:
             raise ValueError("Could not identify package type from archive contents")
-        package_type, resource_id, display_name, validation, dependencies, install_path = _describe_package(
-            package_path,
-            agentsociety_root=agentsociety_root,
-            workspace_root=workspace_root,
-        )
+        package_type, resource_id, display_name, validation, dependencies, experiment_id = _describe_package(package_path)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    if package_type == "experiment" and resource_id.startswith("god-import-preview-"):
+    if package_type == "experiment" and resource_id == package_archives.sanitize_id(staging.name):
+        inferred_name = resource_id
         resource_id = _resource_id_from_zip_name(Path(original_filename or zip_path.name))
-        display_name = display_name if display_name != "experiment" else resource_id
-        install_path = str(workspace_root / f"hypothesis_{resource_id}" / "experiment_1")
+        if display_name == inferred_name:
+            display_name = resource_id
+    install_path = _install_path(package_type, resource_id, experiment_id, agentsociety_root, workspace_root)
     token = uuid.uuid4().hex
     preview = PackagePreview(
         token=token,
@@ -71,8 +70,9 @@ def create_preview(
         package_path=package_path,
         validation=validation,
         dependencies=dependencies,
-        conflict=Path(install_path).exists(),
-        install_path=install_path,
+        conflict=install_path.exists(),
+        install_path=str(install_path),
+        experiment_id=experiment_id,
         created_at=time.time(),
     )
     _PREVIEWS[token] = preview
@@ -95,7 +95,15 @@ def install_preview(
     try:
         target_id = requested_id or preview.resource_id
         target = Path(preview.install_path)
-        if not requested_id and not overwrite and target.exists():
+        if overwrite:
+            current = _install_path(
+                preview.package_type, target_id, preview.experiment_id, agentsociety_root, workspace_root,
+            )
+            if target_id != preview.resource_id or current != target:
+                raise FileExistsError("The install destination changed. Preview the package again before overwriting.")
+            # A package that appeared after a conflict-free preview was never approved for removal.
+            overwrite = preview.conflict
+        elif not requested_id and target.exists():
             if preview.package_type == "experiment":
                 hypothesis = target.parent
                 target_id = package_archives.next_available_id(hypothesis.parent, hypothesis.name).removeprefix("hypothesis_")
@@ -124,6 +132,8 @@ def install_preview(
                 workspace_root=workspace_root,
                 agentsociety_root=agentsociety_root,
                 requested_hypothesis_id=target_id,
+                # Repacking the contents drops the enclosing experiment_N directory.
+                requested_experiment_id=preview.experiment_id,
                 overwrite=overwrite,
             )
             return {
@@ -187,44 +197,54 @@ def _looks_like_replay_archive(staging: Path) -> bool:
     )
 
 
-def _describe_package(
-    package_path: Path,
-    *,
+def _install_path(
+    package_type: str,
+    resource_id: str,
+    experiment_id: str | None,
     agentsociety_root: Path,
     workspace_root: Path,
-) -> tuple[str, str, str, dict[str, Any], list[dict[str, str]], str]:
+) -> Path:
+    if package_type == "map":
+        return map_packages.maps_root(agentsociety_root) / resource_id
+    if package_type == "agent":
+        return agent_packs.agent_packs_root(agentsociety_root) / resource_id
+    return workspace_root / f"hypothesis_{resource_id}" / f"experiment_{experiment_id}"
+
+
+def _describe_package(
+    package_path: Path,
+) -> tuple[str, str, str, dict[str, Any], list[dict[str, str]], str | None]:
     map_manifest = map_packages._manifest_path_for_dir(package_path)
     if map_manifest is not None:
         package = map_packages.load_map_package_by_manifest(map_manifest)
         return (
             "map",
-            package.map_id,
+            package_archives.sanitize_id(package.map_id, "map"),
             package.display_name,
             package.validation.as_dict(),
             [],
-            str(map_packages.maps_root(agentsociety_root) / package.map_id),
+            None,
         )
     agent_manifest = agent_packs._manifest_path_for_dir(package_path)
     if agent_manifest is not None:
         package = agent_packs.load_agent_pack_by_manifest(agent_manifest)
         return (
             "agent",
-            package.pack_id,
+            agent_packs._sanitize_pack_id(package.pack_id),
             package.display_name,
             package.validation.as_dict(),
             [],
-            str(agent_packs.agent_packs_root(agentsociety_root) / package.pack_id),
+            None,
         )
     preview = experiment_packs.preview_experiment_pack(package_path)
     dependencies = [{"type": "map", "id": preview.map_id}] if preview.map_id else []
-    install_path = workspace_root / f"hypothesis_{preview.hypothesis_id}" / f"experiment_{preview.experiment_id}"
     return (
         "experiment",
-        preview.hypothesis_id,
+        package_archives.sanitize_id(preview.hypothesis_id, "experiment"),
         preview.display_name,
         preview.validation.as_dict(),
         dependencies,
-        str(install_path),
+        package_archives.sanitize_id(preview.experiment_id, "1"),
     )
 
 
