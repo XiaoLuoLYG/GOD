@@ -2930,7 +2930,7 @@ function ReplaySession({
     const [intervalMs, setIntervalMs] = useState(1000);
     const [loading, setLoading] = useState(true);
     const [stepLoading, setStepLoading] = useState(false);
-    const [error, setError] = useState<string | { mapError: string }>();
+    const [error, setError] = useState<string | { kind: 'map' | 'live'; detail: string }>();
     const [liveStatus, setLiveStatus] = useState<LiveStatus | undefined>();
     const [liveBusy, setLiveBusy] = useState(false);
     const [livePrompt, setLivePrompt] = useState('');
@@ -2968,7 +2968,7 @@ function ReplaySession({
     }, [liveBaseUrl, workspacePath]);
 
     const refreshReplayData = useCallback(async (jumpToLatest = false) => {
-        if (!replayBaseUrl) return [];
+        if (!replayBaseUrl) return { profiles: [], hasFrames: false };
         const [nextInfo, nextTimeline, nextProfiles] = await Promise.all([
             fetchJson<ReplayInfo>(withWorkspace('/info')),
             fetchJson<TimelinePoint[]>(withWorkspace('/timeline')),
@@ -2980,7 +2980,7 @@ function ReplaySession({
         if (jumpToLatest && nextTimeline.length > 0) {
             setCurrentIndex(nextTimeline.length - 1);
         }
-        return nextProfiles;
+        return { profiles: nextProfiles, hasFrames: nextTimeline.length > 0 };
     }, [replayBaseUrl, withWorkspace]);
 
     const syncAfterSave = async (retry?: SyncReceipt) => {
@@ -3085,19 +3085,26 @@ function ReplaySession({
                 }
                 if (cancelled) return;
                 setLoadingDetail({ stage: 'readingFrames' });
-                const initialProfiles = await read(async () => {
+                const initial = await read(async () => {
                     try {
                         return await refreshReplayData(true);
                     } catch (err) {
-                        if (liveStartupError && isReplayDatabaseNotReadyError(err)) throw liveStartupError;
+                        // A failed start cannot create a missing database on a read retry.
+                        if (liveStartupError && isReplayDatabaseNotReadyError(err)) {
+                            return { profiles: [], hasFrames: false };
+                        }
                         throw err;
                     }
                 });
                 if (cancelled) return;
+                if (liveStartupError && !initial.hasFrames) {
+                    setError({ kind: 'live', detail: responseDetail(liveStartupError) });
+                    return;
+                }
                 setLiveStatus(nextLiveStatus);
                 setWalkableMap({
                     ...nextMap,
-                    characterSprites: mergeCharacterSprites(characterSpritesFromProfiles(initialProfiles), nextMap.characterSprites),
+                    characterSprites: mergeCharacterSprites(characterSpritesFromProfiles(initial.profiles), nextMap.characterSprites),
                 });
                 setSelectedAgentId(undefined);
                 setAgentDetailOpen(false);
@@ -3106,7 +3113,7 @@ function ReplaySession({
             } catch (err) {
                 if (!cancelled) {
                     const detail = responseDetail(err) || toErrorMessage(err);
-                    setError(readingMap ? { mapError: detail } : detail);
+                    setError(readingMap ? { kind: 'map', detail } : detail);
                 }
             } finally {
                 if (!cancelled) {
@@ -3606,8 +3613,10 @@ function ReplaySession({
                     message={t('replay.pixel.error.title')}
                     description={typeof error === 'string' ? error : (
                         <Space direction="vertical">
-                            <span>{t('replay.pixel.error.restoreMap')}</span>
-                            <Text type="secondary">{error.mapError}</Text>
+                            <span>{error.kind === 'map'
+                                ? t('replay.pixel.error.restoreMap')
+                                : t('replay.pixel.error.liveStart')}</span>
+                            {error.detail && <Text type="secondary">{error.detail}</Text>}
                         </Space>
                     )}
                 />
