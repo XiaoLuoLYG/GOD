@@ -372,6 +372,10 @@ def _intervention_session(tmp_path, agents, *modules):
 
 
 @pytest.mark.parametrize(
+    "instruction",
+    ["Move to library.", "Move to library. A---B", "Move to library.\n---\nReport on arrival."],
+)
+@pytest.mark.parametrize(
     "mode,operation,outcome",
     [
         ("direct_environment", "move_agent", "accepted"),
@@ -379,13 +383,13 @@ def _intervention_session(tmp_path, agents, *modules):
     ],
 )
 def test_intervention_receipts_survive_replay_and_artifact_reads(
-    tmp_path, mode, operation, outcome
+    tmp_path, mode, operation, outcome, instruction
 ):
     agent = FakeInterventionAgent(1, "Alice")
     env = FakeMoveEnv()
     session = _intervention_session(tmp_path, [agent], env)
     request = InterveneRequest(
-        instruction="Move to library.",
+        instruction=instruction,
         target=AskTarget(type="agent", agent_id=1),
         execution_mode=mode,
         response_language="en",
@@ -417,6 +421,8 @@ def test_intervention_receipts_survive_replay_and_artifact_reads(
     assert row["target"] == response.target
     db.rename(db.with_suffix(".bak"))
     [artifact] = load_operator_commands(session.run_dir)
+    assert artifact["prompt"] == row["prompt"] == instruction
+    assert artifact["result"] == row["result"].strip()
     assert artifact["target"] == response.target
 
 

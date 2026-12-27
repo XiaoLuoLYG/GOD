@@ -418,8 +418,9 @@ def _load_operator_commands_from_artifacts(artifacts_dir: Path) -> list[dict[str
 def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     if not text.startswith("---"):
         return {}, text
-    parts = text.split("---", 2)
-    if len(parts) < 3:
+    # Instructions can contain inline dashes or indented Markdown dividers in YAML.
+    parts = re.split(r"^---[ \t]*\r?$", text, maxsplit=2, flags=re.MULTILINE)
+    if len(parts) < 3 or parts[0]:
         return {}, text
     try:
         metadata = yaml.safe_load(parts[1]) or {}
