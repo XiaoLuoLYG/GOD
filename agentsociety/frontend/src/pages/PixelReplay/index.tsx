@@ -3257,20 +3257,19 @@ function ReplaySession({
     }, [agentRuntimeById, messageApi, replayBaseUrl, selectedAgentId, withWorkspace]);
 
     useEffect(() => {
-        if (!playing || timeline.length <= 1) {
+        // Give each loaded frame its full interval, even when the read takes longer.
+        if (!playing || timeline.length <= 1 || bundle?.step !== currentStep) {
             return;
         }
-        const timer = window.setInterval(() => {
-            setCurrentIndex((index) => {
-                if (index >= timeline.length - 1) {
-                    setPlaying(false);
-                    return index;
-                }
-                return index + 1;
-            });
+        const timer = window.setTimeout(() => {
+            if (currentIndex >= timeline.length - 1) {
+                setPlaying(false);
+            } else {
+                setCurrentIndex(currentIndex + 1);
+            }
         }, intervalMs);
-        return () => window.clearInterval(timer);
-    }, [intervalMs, playing, timeline.length]);
+        return () => window.clearTimeout(timer);
+    }, [bundle?.step, currentIndex, currentStep, intervalMs, playing, timeline.length]);
 
     const liveWaiting = liveStatus?.status === 'waiting';
     const liveAuto = liveStatus?.status === 'auto' || liveStatus?.auto_running;
@@ -3646,7 +3645,7 @@ function ReplaySession({
                 <Card className="pixel-rail-controls" variant="borderless">
                     <div className="pixel-rail-control-header">
                         <Space size={6} wrap>
-                            <Tag color="blue">{t('replay.pixel.topbar.stepTag', { step: currentStep + 1 })}</Tag>
+                            <Tag color="blue">{t('replay.pixel.topbar.stepTag', { step: frame.step + 1 })}</Tag>
                             {liveStatus && <Tag color="geekblue">{t('replay.pixel.topbar.liveSteps', { count: liveStatus.step_count })}</Tag>}
                             <Button
                                 disabled
@@ -3655,7 +3654,7 @@ function ReplaySession({
                                 {formatStatusLabel(liveStatus?.status, currentLanguage, 'offline')}
                             </Button>
                         </Space>
-                        <Text type="secondary">{formatTime(bundle?.t ?? timeline[currentIndex]?.t)}</Text>
+                        <Text type="secondary">{formatTime(frame.t ?? timeline.find(point => point.step === frame.step)?.t)}</Text>
                     </div>
                     <div className="pixel-rail-control-actions">
                         <div className="pixel-rail-main-actions">
@@ -3777,7 +3776,7 @@ function ReplaySession({
                                         <section className="pixel-rail-section pixel-step-card">
                                             <div className="pixel-section-heading">
                                                 <Text strong>{t('replay.pixel.step.title')}</Text>
-                                                <Tag color="blue">{t('replay.pixel.step.tag', { step: currentStep + 1 })}</Tag>
+                                                <Tag color="blue">{t('replay.pixel.step.tag', { step: frame.step + 1 })}</Tag>
                                             </div>
                                             <div className="pixel-step-summary">
                                                 <Text type="secondary">{t('replay.pixel.step.phase')}</Text>
