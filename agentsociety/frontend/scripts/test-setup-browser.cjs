@@ -142,3 +142,70 @@ test('Setup keeps the selected runtime when a reload and a failed launch overlap
     })
   }
 })
+
+test('A failed live start needs a recorded frame before opening the replay', { timeout: 30000 }, async t => {
+  const { preview } = await import('vite')
+  const server = await preview({
+    root: join(__dirname, '..'), configFile: false, preview: { host: '127.0.0.1', port: 0 },
+  })
+  t.after(() => server.close())
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
+  t.after(() => browser.close())
+
+  for (const state of ['empty', 'missing', 'recorded', 'failed session', 'still preparing']) {
+    await t.test(state, async t => {
+      const page = await browser.newPage({ locale: 'en-US' })
+      t.after(() => page.close())
+      page.setDefaultTimeout(6000)
+      let starts = 0
+      let reads = 0
+      await page.routeWebSocket('**/ws*', () => {})
+      await page.route('**/api/**', route => {
+        const path = new URL(route.request().url()).pathname
+        const reply = json => route.fulfill({ json })
+        if (path.endsWith('/map')) return reply({
+          map_id: 'town', tiled_map_url: '/api/tiled', locations: [], interactions: [],
+        })
+        if (path.endsWith('/tiled')) return reply({
+          type: 'map', orientation: 'orthogonal', width: 1, height: 1, tilewidth: 32, tileheight: 32,
+          tilesets: [], layers: [{ name: 'Collisions', type: 'tilelayer', width: 1, height: 1, data: [0] }],
+        })
+        if (path.endsWith('/sessions')) return state === 'failed session'
+          ? reply({ status: 'failed', error: 'Private runtime details' })
+          : reply({ status: 'waiting', step_count: 0, default_tick: 60 })
+        if (path.endsWith('/run-step')) {
+          starts++
+          if (state === 'still preparing') return reply({ status: 'waiting', step_count: 1 })
+          return route.fulfill({ status: 504, json: { detail: 'First step timed out.' } })
+        }
+        if (path.endsWith('/timeline')) {
+          reads++
+          if (state === 'missing' || (state === 'still preparing' && reads === 1)) {
+            return route.fulfill({ status: 404, json: { detail: 'Database not found' } })
+          }
+          return reply(state === 'recorded' || state === 'still preparing' ? [{ step: 0, t: '08:20' }] : [])
+        }
+        if (path.endsWith('/agents/profiles')) return reply([])
+        if (path.endsWith('/bundle')) return reply({
+          step: 0, t: '08:20', env_state_rows: { town: { row: { latest_event: 'Recorded event' } } },
+        })
+        return reply({})
+      })
+      await page.goto(server.resolvedUrls.local[0] + 'pixel-replay/town/1?workspace_path=sample&lang=en')
+      if (state === 'recorded' || state === 'still preparing') {
+        await page.locator('.pixel-step-card').getByText('Recorded event').waitFor()
+      } else {
+        await page.locator('.pixel-replay-error, .pixel-rail-control-header').first().waitFor()
+        const text = await page.locator('body').innerText()
+        assert.match(text, /The live experiment failed to start/)
+        assert.doesNotMatch(text, /Private runtime details/)
+        if (state !== 'failed session') assert.match(text, /HTTP 504 · First step timed out\./)
+        assert.equal(await page.getByRole('button', { name: 'Try again' }).count(), 1)
+        assert.equal(await page.getByRole('button', { name: 'Open Setup' }).count(), 1)
+        assert.equal(await page.locator('.pixel-rail-control-header').count(), 0)
+      }
+      assert.equal(starts, state === 'failed session' ? 0 : 1)
+      assert.equal(reads, state === 'still preparing' ? 2 : 1)
+    })
+  }
+})

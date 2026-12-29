@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-import tempfile
-
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -37,8 +34,6 @@ async def export_map_pack(request: ExportMapPackRequest) -> FileResponse:
             package = map_packages.load_map_package(request.map_id, agentsociety_root)
         except Exception as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-    temp_target = Path(tempfile.gettempdir()) / f"{package.map_id}-map-pack.zip"
-    map_packages.export_map_pack(package, temp_target)
     archive_target = package_archives.archive_copy_path(
         god_root=god_setup._god_root(),
         category="maps",
@@ -46,4 +41,4 @@ async def export_map_pack(request: ExportMapPackRequest) -> FileResponse:
         suffix="map-pack",
     )
     map_packages.export_map_pack(package, archive_target)
-    return FileResponse(temp_target, filename=temp_target.name, media_type="application/zip")
+    return FileResponse(archive_target, filename=f"{package.map_id}-map-pack.zip", media_type="application/zip")

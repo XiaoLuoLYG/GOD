@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 import heapq
 import json
 import os
@@ -108,10 +110,17 @@ def map_package_roots(root: Path | None = None) -> tuple[Path, ...]:
     return (maps_root(root), generated_maps_root(root))
 
 
+@lru_cache(maxsize=8)
+def _parse_map_yaml(text: str) -> Any:
+    return yaml.safe_load(text)
+
+
 def _load_structured(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     if path.suffix.lower() in {".yaml", ".yml"}:
-        data = yaml.safe_load(text)
+        # Replay requests share the same small manifest. Key by content so edits
+        # take effect immediately, and keep each caller's nested data independent.
+        data = deepcopy(_parse_map_yaml(text)) if len(text) <= 128 * 1024 else yaml.safe_load(text)
     else:
         data = json.loads(text)
     if not isinstance(data, dict):
@@ -252,8 +261,12 @@ def load_tiled_map(package: MapPackage) -> tuple[Path, dict[str, Any]]:
     return path, _load_structured(path)
 
 
-def tileset_image_path(package: MapPackage, tileset_index: int) -> Path:
-    map_path, tiled_map = load_tiled_map(package)
+def tileset_image_path(
+    package: MapPackage, tileset_index: int, *, tiled_map: dict[str, Any] | None = None,
+) -> Path:
+    map_path = tiled_map_path(package)
+    if tiled_map is None:
+        tiled_map = _load_structured(map_path)
     tilesets = tiled_map.get("tilesets", []) or []
     if tileset_index < 0 or tileset_index >= len(tilesets):
         raise IndexError("Tileset not found")
