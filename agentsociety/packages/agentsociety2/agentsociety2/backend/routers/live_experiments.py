@@ -511,6 +511,14 @@ class LiveExperimentSession:
             )
         return society
 
+    async def _advance_step(self, society: AgentSociety, tick: int) -> None:
+        # Announcing the step can itself block or be cancelled before society.step runs.
+        self._write_pid(self.status)
+        await self.broadcast(
+            _event("step_started", step=society.step_count, tick=tick, status=self.to_status().model_dump())
+        )
+        await asyncio.wait_for(society.step(tick), timeout=self._step_timeout)
+
     async def run_step(
         self, tick: Optional[int] = None, *, initial_only: bool = False
     ) -> LiveExperimentStatus:
@@ -521,20 +529,8 @@ class LiveExperimentSession:
             step_tick = tick or self.default_tick
             self.status = "running_step"
             self.current_command = "run-step"
-            self._write_pid(self.status)
-            await self.broadcast(
-                _event(
-                    "step_started",
-                    step=society.step_count,
-                    tick=step_tick,
-                    status=self.to_status().model_dump(),
-                )
-            )
             try:
-                await asyncio.wait_for(
-                    society.step(step_tick),
-                    timeout=self._step_timeout,
-                )
+                await self._advance_step(society, step_tick)
             except asyncio.CancelledError:
                 await self._mark_failed(RuntimeError("Live step cancelled."))
                 raise
@@ -1236,9 +1232,9 @@ class LiveExperimentSession:
             return self.to_status()
         self._ensure_waiting()
         self._pause_requested = False
+        self._write_pid("auto")
         self.status = "auto"
         self.current_command = "auto"
-        self._write_pid(self.status)
         self._auto_task = asyncio.create_task(self._auto_loop(request))
         await self.broadcast(
             _event("auto_started", status=self.to_status().model_dump())
@@ -1246,6 +1242,20 @@ class LiveExperimentSession:
         return self.to_status()
 
     async def _auto_loop(self, request: AutoRequest) -> None:
+        try:
+            await self._run_auto_steps(request)
+        finally:
+            # Between steps the last frame is complete and the session remains usable.
+            async with self._lock:
+                self._pause_requested = False
+                if self.status == "auto":
+                    self._auto_task = None
+                    self.status = "waiting"
+                    self.current_command = None
+                    self._write_pid(self.status)
+                    await self.broadcast(_event("auto_paused", status=self.to_status().model_dump()))
+
+    async def _run_auto_steps(self, request: AutoRequest) -> None:
         steps_run = 0
         while not self._pause_requested and not self._stopped:
             if request.max_steps is not None and steps_run >= request.max_steps:
@@ -1257,20 +1267,8 @@ class LiveExperimentSession:
                 step_tick = request.tick or self.default_tick
                 self.status = "auto"
                 self.current_command = "auto"
-                self._write_pid(self.status)
-                await self.broadcast(
-                    _event(
-                        "step_started",
-                        step=society.step_count,
-                        tick=step_tick,
-                        status=self.to_status().model_dump(),
-                    )
-                )
                 try:
-                    await asyncio.wait_for(
-                        society.step(step_tick),
-                        timeout=self._step_timeout,
-                    )
+                    await self._advance_step(society, step_tick)
                 except asyncio.CancelledError:
                     await self._mark_failed(RuntimeError("Live auto step cancelled."))
                     raise
@@ -1297,16 +1295,6 @@ class LiveExperimentSession:
                 )
             if request.interval_ms > 0:
                 await asyncio.sleep(request.interval_ms / 1000)
-
-        async with self._lock:
-            if self.status not in ("failed", "stopped"):
-                self.status = "waiting"
-                self.current_command = None
-                self._write_pid(self.status)
-                await self.broadcast(
-                    _event("auto_paused", status=self.to_status().model_dump())
-                )
-        self._pause_requested = False
 
     async def pause(self) -> None:
         self._pause_requested = True

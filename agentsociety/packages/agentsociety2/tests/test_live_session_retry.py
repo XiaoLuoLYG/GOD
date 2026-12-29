@@ -204,3 +204,75 @@ def test_cancelled_live_step_allows_a_clean_retry(experiment, monkeypatch):
         await retry.stop()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("auto", [False, True])
+def test_cancel_during_step_notification_releases_writer_and_allows_retry(experiment, monkeypatch, auto):
+    first, second = resident(), resident()
+    monkeypatch.setattr(live.ExperimentRunner, "_create_agents", Mock(side_effect=[[first], [second]]))
+
+    async def scenario():
+        started = asyncio.Event()
+
+        async def slow_send(payload):
+            if payload["type"] == "step_started":
+                started.set()
+                await asyncio.Event().wait()
+
+        manager = live.LiveExperimentManager()
+        old = await manager.get_or_create(**experiment)
+        writer = old.replay_writer
+        await old.add_subscriber(Mock(accept=AsyncMock(), send_json=slow_send))
+        if auto:
+            await old.set_auto(live.AutoRequest(max_steps=1))
+            task = old._auto_task
+        else:
+            task = asyncio.create_task(old.run_step())
+        await asyncio.wait_for(started.wait(), 3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        try:
+            first.step.assert_not_called()
+            assert old.status == "failed" and old.to_status().step_count == 0
+            assert writer._engine is None
+            retry = await manager.get_or_create(**experiment)
+            try:
+                assert retry is not old
+                assert (await retry.run_step()).step_count == 1
+                second.step.assert_awaited_once()
+            finally:
+                await retry.stop()
+        finally:
+            if old.society is not None:
+                await old.stop()
+
+    asyncio.run(scenario())
+
+
+def test_cancel_auto_between_steps_keeps_completed_work(experiment, monkeypatch):
+    monkeypatch.setattr(live.ExperimentRunner, "_create_agents", Mock(return_value=[resident()]))
+
+    async def scenario():
+        done = asyncio.Event()
+
+        async def notify(payload):
+            if payload["type"] == "step_completed":
+                done.set()
+
+        session = await live.LiveExperimentManager().get_or_create(**experiment)
+        try:
+            await session.add_subscriber(Mock(accept=AsyncMock(), send_json=notify))
+            await session.set_auto(live.AutoRequest(interval_ms=5000))
+            await asyncio.wait_for(done.wait(), 3)
+            task = session._auto_task
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert session.status == "waiting" and not session.auto_running
+            assert not json.loads(session.pid_file.read_text())["auto_running"]
+            assert (await session.run_step()).step_count == 2
+        finally:
+            await session.stop()
+
+    asyncio.run(scenario())
