@@ -113,6 +113,7 @@ test('a failed or stopped launch cannot be mistaken for a ready first frame', ()
 import {
     displayStoredReplayText,
     getMapZoomBounds,
+    placeAgentLabels,
     shouldShowInitialReplayLoader,
     retryReplayRead,
     snapAxisToDevicePixels,
@@ -122,6 +123,36 @@ import {
 const PLACEHOLDER = 'Stored message contains non-English content.';
 const VILLE_WIDTH = 140 * 32;
 const VILLE_HEIGHT = 100 * 32;
+
+test('names in a crowded replay stay separate without moving the residents', () => {
+    const anchor = (id, x, y) => ({ id, labelX: x, labelY: y - 7, y, spriteSize: 9 });
+    const residents = [
+        anchor(1, 269, 330), anchor(2, 206, 339),
+        anchor(3, 665, 303), anchor(4, 647, 303), anchor(5, 593, 285),
+    ];
+    const original = structuredClone(residents);
+    const labels = placeAgentLabels(residents, 1024, 892);
+    assert.deepEqual(residents, original);
+    assert.equal(labels.size, residents.length);
+    assert.deepEqual(labels.get(1), { x: 269, y: 323 });
+    assert.deepEqual(placeAgentLabels([...residents].reverse(), 1024, 892), labels);
+    for (const [id, a] of labels) {
+        for (const [other, b] of labels) {
+            if (id !== other) assert.ok(Math.abs(a.x - b.x) >= 96 || Math.abs(a.y - b.y) >= 18);
+        }
+    }
+});
+
+test('edge labels stay inside the map and clear each other after zooming out', () => {
+    const residents = [1, 2, 3].map(id => ({ id, labelX: 6, labelY: 3, y: 10, spriteSize: 10 }));
+    const crowded = placeAgentLabels(residents, 400, 180);
+    assert.equal(new Set([...crowded.values()].map(point => point.y)).size, 3);
+    for (const label of crowded.values()) {
+        assert.ok(label.x >= 48 && label.y >= 18 && label.y <= 180);
+    }
+    const separated = residents.map(p => ({ ...p, labelX: p.id * 110, labelY: 55, y: 70 }));
+    for (const label of placeAgentLabels(separated, 400, 180).values()) assert.equal(label.y, 55);
+});
 
 test('english replay keeps stored Chinese instead of the placeholder', () => {
     const stored = 'Jiuwen Mei 正在前往学校教室。';

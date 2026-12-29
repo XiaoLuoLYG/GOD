@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 from typing import BinaryIO
+from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -80,7 +81,8 @@ def archive_copy_path(
 ) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     safe_id = sanitize_id(resource_id)
-    filename = f"{safe_id}-{stamp}-{suffix}.zip"
+    # A previous response for this ID may still be streaming in the same second.
+    filename = f"{safe_id}-{stamp}-{uuid4().hex}-{suffix}.zip"
     target = god_root / ".god" / "exports" / category / filename
     target.parent.mkdir(parents=True, exist_ok=True)
     return target

@@ -1,5 +1,45 @@
 // Pure helpers for the control-room regressions. No Phaser or React imports.
 
+type LabelAnchor = { id: number; labelX: number; labelY: number; y: number; spriteSize: number };
+
+export const AGENT_NAME_LABEL_HEIGHT = 18;
+export const AGENT_NAME_LABEL_WIDTH = 96;
+
+export function placeAgentLabels(anchors: LabelAnchor[], width: number, height: number) {
+    const labels = new Map<number, { x: number; y: number }>();
+    const half = Math.min(width, AGENT_NAME_LABEL_WIDTH) / 2;
+    const row = AGENT_NAME_LABEL_HEIGHT + 2;
+    // CSS anchors the bottom center of each name. Reserve its maximum width
+    // so that camera movement never needs a synchronous DOM measurement.
+    for (const anchor of [...anchors].sort((a, b) => a.labelY - b.labelY || a.id - b.id)) {
+        if (anchor.labelX < 0 || anchor.labelX > width || anchor.y < 0 || anchor.y > height) continue;
+        const x = Math.round(Math.max(half, Math.min(width - half, anchor.labelX)));
+        const above = Math.round(anchor.labelY);
+        const below = Math.ceil(anchor.y + anchor.spriteSize / 2) + row;
+        const available = (bottom: number) => {
+            if (bottom < AGENT_NAME_LABEL_HEIGHT || bottom > height) return false;
+            for (const label of labels.values()) {
+                if (Math.abs(x - label.x) < AGENT_NAME_LABEL_WIDTH && Math.abs(bottom - label.y) < row) return false;
+            }
+            return true;
+        };
+        // Prefer the usual overhead position, then try below the sprite.
+        let y = above;
+        for (let offset = 0; offset <= height; offset += row) {
+            if (available(above - offset)) {
+                y = above - offset;
+                break;
+            }
+            if (available(below + offset)) {
+                y = below + offset;
+                break;
+            }
+        }
+        labels.set(anchor.id, { x, y });
+    }
+    return labels;
+}
+
 // The backend creates the replay database during startup. Other missing files need a user fix.
 export function retryReplayRead(error: unknown): boolean {
     if (error instanceof TypeError) return /fetch|network|load failed/i.test(error.message);
