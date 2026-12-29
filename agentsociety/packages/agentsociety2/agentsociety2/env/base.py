@@ -30,7 +30,6 @@ Example::
             return f"Moved to {destination}"
 """
 
-import asyncio
 import functools
 import inspect
 import json
@@ -698,30 +697,11 @@ It contains no functions or methods.
 
         :param writer: :class:`~agentsociety2.storage.ReplayWriter` 实例。
         """
+        # Router startup awaits table creation. A writer attached afterwards
+        # still registers on first use, without a task that could outlive it.
+        if self._replay_writer is not writer:
+            self._state_tables_registered = False
         self._replay_writer = writer
-        if writer is not None and (
-            self._agent_state_columns or self._env_state_columns
-        ):
-            try:
-                loop = asyncio.get_running_loop()
-                task = loop.create_task(self._register_state_tables())
-                task.add_done_callback(self._on_register_state_tables_done)
-            except RuntimeError:
-                # 没有运行中的事件循环，首次写入时惰性注册
-                pass
-
-    @staticmethod
-    def _on_register_state_tables_done(task: "asyncio.Task[None]") -> None:
-        """Callback for _register_state_tables task to log exceptions."""
-        if task.cancelled():
-            return
-        exc = task.exception()
-        if exc is not None:
-            import logging
-
-            logging.getLogger(__name__).error(
-                "Failed to register state tables: %s", exc, exc_info=exc
-            )
 
     @property
     def _state_table_prefix(self) -> str:
@@ -885,12 +865,20 @@ It contains no functions or methods.
         rows = [{"step": step, "t": t, **rec} for rec in records]
         await self._replay_writer.write_batch(table_name, rows)
 
-    async def _write_env_state(self, step: int, t: datetime, **data: Any) -> None:
+    async def _write_env_state(
+        self,
+        step: int,
+        t: datetime,
+        *,
+        _related_rows: dict[str, list[dict[str, Any]]] | None = None,
+        **data: Any,
+    ) -> None:
         """写入环境全局状态到 {prefix}_env_state 表
 
         Args:
             step: 当前步数
             t: 当前模拟时间
+            _related_rows: 需要与本步环境状态同时提交的其他表及其行
             **data: 模块自定义字段（需与 _env_state_columns 声明匹配）
         """
         if self._replay_writer is None:
@@ -898,4 +886,8 @@ It contains no functions or methods.
         if not self._state_tables_registered:
             await self._register_state_tables()
         table_name = f"{self._state_table_prefix}_env_state"
-        await self._replay_writer.write(table_name, {"step": step, "t": t, **data})
+        row = {"step": step, "t": t, **data}
+        if _related_rows:
+            await self._replay_writer.write_batches({**_related_rows, table_name: [row]})
+        else:
+            await self._replay_writer.write(table_name, row)

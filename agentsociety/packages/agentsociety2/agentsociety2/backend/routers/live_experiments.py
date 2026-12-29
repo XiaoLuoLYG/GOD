@@ -196,6 +196,12 @@ def _read_replay_tail(db_path: Path) -> tuple[int, datetime] | None:
         logger.debug("Unable to inspect replay tail from %s: %s", db_path, exc)
         return None
 
+    # Older town writers committed the residents before the environment.
+    # A resident-only tail (even on the very first step) is not a completed frame.
+    town_frames = [row for row in datasets if row["table_name"] == "pixel_town_social_env_state"]
+    if town_frames:
+        datasets = town_frames
+
     def priority(row: sqlite3.Row) -> int:
         capabilities = str(row["capabilities_json"] or "")
         if "agent_snapshot" in capabilities:
@@ -413,8 +419,14 @@ class LiveExperimentSession:
             "Restoring live session to replay tail: %s completed steps",
             target_step_count,
         )
-        if await self._restore_env_modules_from_replay_tail(latest_step):
-            tick = self.default_tick or 1
+        restored, tick = await self._restore_env_modules_from_replay_tail(latest_step)
+        if restored:
+            for agent in self.society._agents:
+                load_tail = getattr(agent, "load_replay_tail", None)
+                if callable(load_tail):
+                    result = load_tail(self.run_dir / "sqlite.db", latest_step)
+                    if asyncio.iscoroutine(result):
+                        await result
             self.society._step_count = target_step_count
             self.society._t = latest_time + timedelta(seconds=tick)
             self.society._env_router.sync_simulation_clock(self.society._t)
@@ -433,9 +445,11 @@ class LiveExperimentSession:
             if original_writer is not None:
                 self.society._env_router.set_replay_writer(original_writer)
 
-    async def _restore_env_modules_from_replay_tail(self, latest_step: int) -> bool:
+    async def _restore_env_modules_from_replay_tail(self, latest_step: int) -> tuple[bool, int]:
+        # Snapshots store step start times. Older runs lack the actual step duration.
+        tick = self.default_tick or 1
         if self.society is None:
-            return False
+            return False, tick
         restored_any = False
         db_path = self.run_dir / "sqlite.db"
         for env_module in self.society._env_router.env_modules:
@@ -445,9 +459,12 @@ class LiveExperimentSession:
             result = load_replay_tail(db_path, latest_step)
             if asyncio.iscoroutine(result):
                 result = await result
+            recorded_tick = result.get("tick_seconds") if isinstance(result, dict) else None
+            if isinstance(recorded_tick, int) and recorded_tick > 0:
+                tick = recorded_tick
             logger.info("Restored env module from replay tail: %s", result)
             restored_any = True
-        return restored_any
+        return restored_any, tick
 
     def _write_pid(self, status: LiveStatus) -> None:
         self.run_dir.mkdir(parents=True, exist_ok=True)

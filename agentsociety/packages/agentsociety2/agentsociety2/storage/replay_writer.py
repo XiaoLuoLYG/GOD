@@ -242,56 +242,32 @@ class ReplayWriter:
         return " ".join(parts)
 
     async def write(self, table_name: str, data: Dict[str, Any]) -> None:
-        """向指定表写入一行（通用写入，支持动态表）。
-
-        :param table_name: 表名。
-        :param data: 列名到值的映射。
-        """
-        # For statically defined tables, allow using generic write but process specially?
-        # Actually, for dynamic tables, we need to construct INSERT statement
-        
-        # Prepare data (handle datetime and JSON)
-        processed_data = self._process_data_for_write(data)
-
-        async with self._lock:
-           async with self._session_maker() as session:
-                # Use raw SQL for generic write to arbitrary tables (simplest for dynamic schemas)
-                # Or reflect table... but reflection is slow.
-                # Since we know the schema from register_table, we could cache SA Table objects.
-                # But here we just use what we have.
-                
-                columns = list(processed_data.keys())
-                placeholders = ", ".join([f":{col}" for col in columns])
-                columns_str = ", ".join(_quote_identifier(col) for col in columns)
-                sql = text(
-                    f"INSERT OR REPLACE INTO {_quote_identifier(table_name)} "
-                    f"({columns_str}) VALUES ({placeholders})"
-                )
-                
-                await session.execute(sql, processed_data)
-                await session.commit()
+        """写入一行。"""
+        await self.write_batch(table_name, [data])
 
     async def write_batch(
         self, table_name: str, data_list: List[Dict[str, Any]]
     ) -> None:
         """批量写入多行（单事务）。"""
-        if not data_list:
-            return
+        if data_list:
+            await self.write_batches({table_name: data_list})
 
-        processed_list = [self._process_data_for_write(d) for d in data_list]
-        columns = list(processed_list[0].keys())
-        placeholders = ", ".join([f":{col}" for col in columns])
-        columns_str = ", ".join(_quote_identifier(col) for col in columns)
-        sql = text(
-            f"INSERT OR REPLACE INTO {_quote_identifier(table_name)} "
-            f"({columns_str}) VALUES ({placeholders})"
-        )
-
+    async def write_batches(self, batches: dict[str, list[dict[str, Any]]]) -> None:
+        """Commit related tables together so a failed frame leaves no partial rows."""
         async with self._lock:
-            async with self._session_maker() as session:
-                await session.execute(sql, processed_list)
-                await session.commit()
-    
+            async with self._session_maker() as session, session.begin():
+                for table_name, rows in batches.items():
+                    if not rows:
+                        continue
+                    columns = list(rows[0])
+                    placeholders = ", ".join(f":{col}" for col in columns)
+                    columns_str = ", ".join(_quote_identifier(col) for col in columns)
+                    sql = text(
+                        f"INSERT OR REPLACE INTO {_quote_identifier(table_name)} "
+                        f"({columns_str}) VALUES ({placeholders})"
+                    )
+                    await session.execute(sql, [self._process_data_for_write(row) for row in rows])
+
     def _process_data_for_write(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """将数据转换为适合 SQLite/SQLAlchemy 的形式（datetime/JSON 等）。"""
         new_data = {}
