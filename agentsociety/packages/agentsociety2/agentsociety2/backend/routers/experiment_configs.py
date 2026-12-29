@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import csv
 import json
-import os
-import stat
-import tempfile
 from io import StringIO
 from pathlib import Path
 from typing import Any, Literal
@@ -15,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from agentsociety2.backend.routers.god_setup import _workspace_path
+from agentsociety2.backend.services.config_files import write_config_text
 from agentsociety2.backend.services.map_packages import load_map_package, safe_resolve
 from agentsociety2.society.launch_config import launch_map_id
 from agentsociety2.society.models import InitConfig
@@ -153,31 +151,7 @@ def _load_init_config(config_path: Path) -> dict[str, Any]:
 def _write_init_config(config_path: Path, config: dict[str, Any]) -> None:
     """Publish a complete config without truncating the one a live session may read."""
     content = json.dumps(config, indent=2, ensure_ascii=False) + "\n"
-    try:
-        try:
-            mode = stat.S_IMODE(config_path.stat().st_mode)
-        except FileNotFoundError:
-            mode = None
-        # Replacing a file can otherwise bypass its read-only permissions.
-        if mode is not None and ((mode & 0o222) == 0 or not os.access(config_path, os.W_OK)):
-            raise HTTPException(status_code=403, detail="init_config.json is read-only.")
-
-        fd, pending = tempfile.mkstemp(dir=config_path.parent, prefix=".init_config-", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                stream.write(content)
-                stream.flush()
-                os.fsync(stream.fileno())
-            if mode is not None:
-                os.chmod(pending, mode)
-            os.replace(pending, config_path)
-        finally:
-            Path(pending).unlink(missing_ok=True)
-    except OSError as exc:
-        raise HTTPException(
-            status_code=500,
-            detail="Could not save init_config.json. Check disk space and permissions, then retry.",
-        ) from exc
+    write_config_text(config_path, content)
 
 
 def _load_experiment_context(config_path: Path, config: dict[str, Any]) -> dict[str, Any] | None:
