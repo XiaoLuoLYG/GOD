@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 
 import anyio
 import pytest
@@ -127,6 +129,83 @@ def _base_config() -> dict:
         ],
         "codegen_router": {"final_summary_enabled": True},
     }
+
+
+@pytest.mark.parametrize("operation", ["save", "append", "replace"])
+@pytest.mark.parametrize("failure", ["fsync", "replace"])
+def test_config_write_failure_preserves_original_and_allows_retry(
+    tmp_path, monkeypatch, operation, failure
+):
+    app = FastAPI()
+    app.include_router(experiment_configs.router)
+    client = TestClient(app, raise_server_exceptions=False)
+    base = "/api/v1/experiment-configs/1/1"
+    params = {"workspace_path": str(tmp_path)}
+    target = tmp_path / "hypothesis_1/experiment_1/init/init_config.json"
+    target.parent.mkdir(parents=True)
+    original = json.dumps(_base_config()).encode()
+    target.write_bytes(original)
+    target.chmod(0o640)
+    mode = stat.S_IMODE(target.stat().st_mode)
+    resident = {"agent_id": 2, "agent_type": "PersonAgent", "kwargs": {"id": 2, "name": "小林"}}
+    if operation == "save":
+        endpoint = ("PUT", base + "/init")
+        payload = _base_config()
+        payload["agents"].append(resident)
+    else:
+        endpoint = ("POST", base + "/agents/apply")
+        payload = {"agents": [resident], "mode": operation}
+
+    def fail(*args):
+        assert target.read_bytes() == original
+        raise OSError("simulated disk failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, failure, fail)
+        response = client.request(*endpoint, params=params, json=payload)
+
+    assert response.status_code == 500
+    assert "init_config.json" in response.json()["detail"]
+    assert target.read_bytes() == original
+    assert list(target.parent.iterdir()) == [target]
+    assert client.get(base + "/init", params=params).json()["config"] == _base_config()
+
+    retry = client.request(*endpoint, params=params, json=payload)
+    assert retry.status_code == 200
+    saved = json.loads(target.read_text(encoding="utf-8"))
+    assert saved == retry.json()["config"]
+    assert [a["agent_id"] for a in saved["agents"]] == ([2] if operation == "replace" else [1, 2])
+    assert saved["agents"][-1]["kwargs"]["name"] == "小林"
+    assert stat.S_IMODE(target.stat().st_mode) == mode
+    assert list(target.parent.iterdir()) == [target]
+
+
+def test_failed_first_save_leaves_no_partial_config(tmp_path, monkeypatch):
+    def fail(fd):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fail)
+        with pytest.raises(HTTPException) as exc:
+            anyio.run(put_init_config, "1", "1", _base_config(), str(tmp_path))
+    assert exc.value.status_code == 500
+    assert not list(tmp_path.rglob("*.*"))
+
+
+def test_config_save_respects_read_only_file(tmp_path):
+    target = tmp_path / "hypothesis_1/experiment_1/init/init_config.json"
+    target.parent.mkdir(parents=True)
+    original = json.dumps(_base_config()).encode()
+    target.write_bytes(original)
+    target.chmod(0o444)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            anyio.run(put_init_config, "1", "1", _base_config(), str(tmp_path))
+        assert exc.value.status_code == 403
+        assert target.read_bytes() == original
+        assert list(target.parent.iterdir()) == [target]
+    finally:
+        target.chmod(0o600)
 
 
 def test_csv_import_preview_success():
