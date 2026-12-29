@@ -70,6 +70,7 @@ export default {
             title: "小镇回放无法启动",
             missingWorkspace: "缺少 workspace_path 查询参数。",
             empty: "这个实验还没有可回放画面。",
+            liveStart: "实时实验启动失败，暂无可回放的画面。请查看启动终端的报错，检查模型设置后重试。",
             restoreMap: "请检查实验使用的地图包是否已安装且可读取。恢复地图包后重试，或前往实验设置选择已安装的地图。",
             retry: "重试",
             openSetup: "前往实验设置",

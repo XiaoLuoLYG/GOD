@@ -70,6 +70,7 @@ export default {
             title: "Town replay could not start",
             missingWorkspace: "Missing workspace_path query parameter.",
             empty: "This experiment has no replay frames yet.",
+            liveStart: "The live experiment failed to start and no frames are available. Check the launcher logs and model settings before retrying.",
             restoreMap: "Check that the experiment’s map pack is installed and readable. Restore it and retry, or choose an installed map in Setup.",
             retry: "Try again",
             openSetup: "Open Setup",

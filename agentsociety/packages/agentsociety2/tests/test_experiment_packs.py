@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 from runpy import run_path
 import subprocess
+import tempfile
 from zipfile import ZipFile
 
 import pytest
 
 from agentsociety2.backend.routers import experiment_configs, god_setup, replay
+from agentsociety2.backend.routers import experiment_packs as experiment_packs_router
 from agentsociety2.backend.services import experiment_packs, package_archives, public_replay_export
 from agentsociety2.society.experiment_runner import portable_experiment_runner
 from agentsociety2.society.launch_config import prepare_launch
@@ -123,6 +125,24 @@ def test_pack_manifest_references_are_portable(manifest: str, expected: str | No
     cleaned = experiment_packs.sanitize_experiment_pack_config(config)
     kwargs = cleaned["env_modules"][0]["kwargs"]
     assert kwargs == ({} if expected is None else {"map_manifest_path": expected})
+
+
+def test_experiment_download_uses_the_saved_archive(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("GOD_ROOT", str(tmp_path))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    root = tmp_path / "agentsociety"
+    _write_experiment(root)
+    _write_map_dependency(root)
+    request = experiment_packs_router.ExportExperimentPackRequest(
+        workspace_path=str(root / "quick_experiments"), hypothesis_id="demo", experiment_id="1",
+    )
+    response = asyncio.run(experiment_packs_router.export_experiment_pack(request))
+
+    assert response.filename == "demo-experiment-pack.zip"
+    assert list((tmp_path / ".god" / "exports" / "experiments").glob("*.zip")) == [response.path]
+    with ZipFile(response.path) as archive:
+        assert "init/init_config.json" in archive.namelist()
+        assert "dependencies/maps/demo_map/map.yaml" in archive.namelist()
 
 
 def test_export_experiment_pack_excludes_run_state(tmp_path: Path) -> None:

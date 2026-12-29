@@ -3,6 +3,8 @@ from __future__ import annotations
 from io import BytesIO
 import json
 from pathlib import Path
+import tempfile
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from fastapi import FastAPI
@@ -211,6 +213,27 @@ def test_export_agent_pack_from_agents_writes_all_profiles(tmp_path: Path) -> No
     assert pack.pack_id == "selected_cast"
     assert [agent["name"] for agent in pack.agents] == ["Alice", "Bob"]
     assert pack.agents[0]["profile"]["routine"]["initial_location"] == "plaza"
+
+
+def test_pending_agent_download_keeps_its_own_snapshot(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("GOD_ROOT", str(tmp_path))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    package = _write_agent_pack(tmp_path / "agentsociety", "cast")
+    pack = agent_packs.load_agent_pack_by_manifest(package / "agent_pack.yaml")
+
+    # Both requests finish packaging before the first FileResponse starts streaming.
+    with patch.object(agent_packs_router.package_archives, "datetime") as clock:
+        clock.now.return_value.strftime.return_value = "20260101-120000"
+        first = agent_packs_router._agent_pack_file_response(pack)
+        (package / "characters" / "Alice.png").write_bytes(b"updated")
+        second = agent_packs_router._agent_pack_file_response(pack)
+
+    assert first.filename == second.filename == "cast-agent-pack.zip"
+    with ZipFile(first.path) as original, ZipFile(second.path) as updated:
+        assert original.read("characters/Alice.png") == b"sprite"
+        assert updated.read("characters/Alice.png") == b"updated"
+    exports = tmp_path / ".god" / "exports" / "agent_packs"
+    assert set(exports.glob("*.zip")) == {first.path, second.path}
 
 
 def test_export_agents_endpoint_does_not_install_generated_pack(monkeypatch, tmp_path: Path) -> None:

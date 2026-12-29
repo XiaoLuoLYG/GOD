@@ -86,6 +86,8 @@ Click **Save and Choose Experiment**, then **Browse Built-Ins** and **Start Now*
 
 The endpoint must support OpenAI-compatible chat completions for the selected model. The key is saved in your local `.env` and sent to the configured model provider. Experiment selection is saved in `.god/current_experiment.json`. To explore without a model account, open the [public GOD Town replay](https://xiaoluolyg.github.io/GOD/replays/god-town/).
 
+Map Studio and Role Studio use a separate `IMAGE_GEN_API_KEY` for images. If you previously saved `gpt-image-1.5` for OpenAI, open **Map Studio → Image model config**, select **Use gpt-image-2.6-flare** next to the previous model, then click **Save config**. Custom endpoints can keep their own model IDs.
+
 To switch between built-in experiments or create another experiment later, run:
 
 ```bash
