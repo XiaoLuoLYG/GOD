@@ -2949,6 +2949,7 @@ function ReplaySession({
     const [liveInteractions, setLiveInteractions] = useState<LiveInteraction[]>([]);
     const [followLatest, setFollowLatest] = useState(true);
     const [agentBuilderOpen, setAgentBuilderOpen] = useState(false);
+    const [agentDraftDirty, setAgentDraftDirty] = useState(false);
     const [agentDetailOpen, setAgentDetailOpen] = useState(false);
     const [agentRuntimeById, setAgentRuntimeById] = useState<Record<number, AgentRuntimeState>>({});
     const [agentRuntimeLoadingId, setAgentRuntimeLoadingId] = useState<number | undefined>();
@@ -4086,7 +4087,11 @@ function ReplaySession({
             <Drawer
                 title={t('replay.pixel.drawer.agentConfig')}
                 open={agentBuilderOpen}
-                onClose={() => setAgentBuilderOpen(false)}
+                onClose={() => {
+                    if (agentDraftDirty && !window.confirm(t('agentBuilder.messages.discardOnClose'))) return;
+                    setAgentDraftDirty(false);
+                    setAgentBuilderOpen(false);
+                }}
                 width="min(1180px, 96vw)"
                 destroyOnHidden
             >
@@ -4100,7 +4105,7 @@ function ReplaySession({
                         })}
                         description={syncReceipt.detail}
                         action={syncReceipt.phase !== 'complete' && (
-                            <Button loading={syncing} onClick={() => void syncAfterSave(syncReceipt)}>
+                            <Button disabled={agentDraftDirty} loading={syncing} onClick={() => void syncAfterSave(syncReceipt)}>
                                 {t(syncReceipt.phase === 'refresh'
                                     ? 'replay.pixel.drawer.sync.retryRefresh'
                                     : 'replay.pixel.drawer.sync.retrySync')}
@@ -4131,6 +4136,7 @@ function ReplaySession({
                             initialWorkspacePath={workspacePath}
                             initialHypothesisId={effectiveHypothesisId}
                             initialExperimentId={effectiveExperimentId}
+                            onDirtyChange={setAgentDraftDirty}
                             onSaved={() => syncAfterSave()}
                         />
                     </React.Suspense>

@@ -6,7 +6,7 @@ const { chromium } = require('playwright-core')
 
 const agent = (id, name) => ({ agent_id: id, agent_type: 'PersonAgent', kwargs: { id, name } })
 
-async function openStudio(t, respond) {
+async function openStudio(t, respond, envModules = []) {
   const { preview } = await import('vite')
   const server = await preview({
     root: join(__dirname, '..'), configFile: false, preview: { host: '127.0.0.1', port: 0 },
@@ -21,7 +21,7 @@ async function openStudio(t, respond) {
     const path = new URL(request.url()).pathname
     if (path.endsWith('/agent_classes')) return route.fulfill({ json: { agents: {} } })
     if (path.endsWith('/1/init') && request.method() === 'GET') {
-      return route.fulfill({ json: { path: 'town/1', config: { env_modules: [], agents: [agent(1, 'Alice')] } } })
+      return route.fulfill({ json: { path: 'town/1', config: { env_modules: envModules, agents: [agent(1, 'Alice')] } } })
     }
     return respond(route, path, request)
   })
@@ -127,4 +127,55 @@ test('Batch import accepts only a preview of the current text, format and file',
   await request.fulfill({ json: { path: 'town/1', config: { agents: [agent(2, 'Current')], env_modules: [] } } })
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   assert.deepEqual(applied, ['Current'])
+})
+
+test('Batch import respects a local deletion and a failed save keeps the draft', { timeout: 30000 }, async t => {
+  const writes = []
+  const { page, button } = await openStudio(t, (route, path, request) => {
+    if (path.endsWith('/import-preview')) {
+      return route.fulfill({ json: { valid_count: 1, invalid_count: 0, rows: [
+        { row_index: 1, valid: true, errors: [], agent: agent(2, 'Bob') },
+      ] } })
+    }
+    const body = request.postDataJSON()
+    writes.push([request.method(), body.agents.map(a => a.kwargs.name), body.env_modules])
+    if (writes.length === 1) return route.fulfill({ status: 500, body: 'Save interrupted' })
+    return route.fulfill({ json: { path: 'town/1', config: body } })
+  }, [
+    { module_type: 'SimpleSocialSpace', kwargs: { agent_id_name_pairs: [[1, 'Alice']] } },
+    { module_type: 'PixelTownSocialEnv', kwargs: { map_id: 'town', initial_locations: { 1: 'park' } } },
+    { module_type: 'Weather', kwargs: { forecast: 'rain' } },
+  ])
+
+  const alice = page.getByRole('cell', { name: 'Alice', exact: true })
+  const bob = page.getByRole('cell', { name: 'Bob', exact: true })
+  await button('Delete').click()
+  await page.locator('.ant-popconfirm .ant-btn-primary').click()
+  await alice.waitFor({ state: 'hidden' })
+  assert(await button('Save').isDisabled())
+  await button('Load').click()
+  await page.getByRole('button', { name: 'Discard and load' }).waitFor()
+  await page.locator('.ant-popconfirm:visible').getByRole('button', { name: 'Cancel' }).click()
+  await button('Batch Import').click()
+  await page.getByRole('dialog').locator('textarea').fill('Bob')
+  await button('Preview').click()
+  await button('Add to draft').click()
+  await bob.waitFor()
+  assert.equal(await alice.count(), 0)
+  assert.deepEqual(writes, [])
+
+  await button('Save').click()
+  await page.getByText(/Save interrupted/).waitFor()
+  await page.getByText(/Unsaved changes/).waitFor()
+  assert(await bob.isVisible())
+  await button('Save').click()
+  await page.getByText(/init_config.json saved/).waitFor()
+  const expected = [
+    { module_type: 'SimpleSocialSpace', kwargs: { agent_id_name_pairs: [[2, 'Bob']] } },
+    { module_type: 'PixelTownSocialEnv', kwargs: { map_id: 'town', agent_id_name_pairs: [[2, 'Bob']], initial_locations: {} } },
+    { module_type: 'Weather', kwargs: { forecast: 'rain' } },
+  ]
+  assert.deepEqual(writes, [['PUT', ['Bob'], expected], ['PUT', ['Bob'], expected]])
+  await page.getByText(/Unsaved changes/).waitFor({ state: 'hidden' })
+  assert.equal(await alice.count(), 0)
 })

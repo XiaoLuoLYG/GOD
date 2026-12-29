@@ -7,6 +7,8 @@ export default {
         backToSetup: 'Back to Setup',
     },
     actions: {
+        discardAndLoad: 'Discard and load',
+        addToDraft: 'Add to draft',
         load: 'Load',
         save: 'Save',
         addAgent: 'Add Agent',
@@ -161,6 +163,13 @@ export default {
         goal: 'Join daily town coordination and respond to environment changes in the next step.',
     },
     messages: {
+        discardOnClose: 'Discard unsaved changes to the residents and close Role Studio?',
+        discardDraft: 'Discard unsaved changes and load the selected experiment?',
+        unsaved: 'Unsaved changes. Save when your resident list is ready.',
+        emptyDraft: 'Add or import at least one resident before saving.',
+        draftImport: 'New residents will join this draft. Save to update the experiment. To replace all residents, save or reload first.',
+        conflictingIds: 'These IDs already appear in the draft. Edit them and preview again. {{ids}}',
+        addedToDraft: 'Added {{count}} to the draft. Save to update the experiment.',
         classesLoadFailed: 'Agent classes could not be loaded.',
         requiredPath: 'Please provide workspace path, hypothesis ID, and experiment ID.',
         targetChanged: 'Load the selected experiment before editing or saving. Restore the previous fields to return to your draft.',

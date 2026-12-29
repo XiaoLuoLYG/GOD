@@ -118,6 +118,7 @@ type AgentBuilderPanelProps = {
     autoLoad?: boolean;
     autoSaveOnAgentSave?: boolean;
     onSaved?: () => void | Promise<void>;
+    onDirtyChange?: (dirty: boolean) => void;
 };
 
 type DefaultProfile = {
@@ -186,7 +187,8 @@ const getAgentName = (agent: AgentRecord) => {
     return String(kwargs.name || (profile && profile.name) || `Agent_${agent.agent_id}`);
 };
 
-const getEnvModule = (config: InitConfigPayload | null) => config?.env_modules?.[0];
+const getEnvModule = (config: InitConfigPayload | null) =>
+    config?.env_modules?.find(module => module.module_type === 'PixelTownSocialEnv') ?? config?.env_modules?.[0];
 
 const stringValue = (value: unknown) => String(value || '').trim();
 
@@ -409,6 +411,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     autoLoad = false,
     autoSaveOnAgentSave = false,
     onSaved,
+    onDirtyChange,
 }) => {
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
@@ -425,7 +428,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     const [hypothesisId, setHypothesisId] = useState(explicitHypothesisId || '1');
     const [experimentId, setExperimentId] = useState(explicitExperimentId || '1');
     const [configPath, setConfigPath] = useState('');
-    const [draft, setDraft] = useState<{ target: string; config: InitConfigPayload }>();
+    const [draft, setDraft] = useState<{ target: string; config: InitConfigPayload; dirty: boolean }>();
     const [experimentContext, setExperimentContext] = useState<UnknownRecord | null>(null);
     const [mapId, setMapId] = useState('the_ville');
     const [mapLocations, setMapLocations] = useState<AgentStudioLocation[]>([]);
@@ -446,7 +449,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     const [agentPacks, setAgentPacks] = useState<AgentPackSummary[]>([]);
     const [agentPacksLoading, setAgentPacksLoading] = useState(false);
     const [selectedAgentPackId, setSelectedAgentPackId] = useState<string>();
-    const [agentPackImportMode, setAgentPackImportMode] = useState<'append' | 'replace'>('append');
+    const [selectedPackMode, setAgentPackImportMode] = useState<'append' | 'replace'>('append');
     const [agentPackLocationOverrides, setAgentPackLocationOverrides] = useState<Record<string, string>>({});
     const [agentPackZipImportOpen, setAgentPackZipImportOpen] = useState(false);
 
@@ -456,7 +459,9 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     // Keep the draft if a field is changed and then restored. Only its own target can use it.
     const targetChanged = draft !== undefined && draft.target !== initUrl;
     const config = !loading && !targetChanged && draft ? draft.config : null;
-    const setConfig = (value: InitConfigPayload) => setDraft({ target: initUrl, config: value });
+    const dirty = Boolean(draft?.dirty);
+    const agentPackImportMode = dirty ? 'append' : selectedPackMode;
+    const setConfig = (value: InitConfigPayload, dirty = false) => setDraft({ target: initUrl, config: value, dirty });
     const agents = config?.agents ?? EMPTY_AGENTS;
     const hasExplicitContext = Boolean(explicitWorkspacePath && explicitHypothesisId && explicitExperimentId);
     const duplicateIds = useMemo(() => getDuplicateIds(agents), [agents]);
@@ -524,6 +529,20 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
         }
     };
 
+    useEffect(() => {
+        onDirtyChange?.(dirty);
+    }, [dirty, onDirtyChange]);
+
+    useEffect(() => {
+        if (!dirty) return;
+        const warn = (event: BeforeUnloadEvent) => {
+            event.preventDefault();
+            event.returnValue = true;
+        };
+        window.addEventListener('beforeunload', warn);
+        return () => window.removeEventListener('beforeunload', warn);
+    }, [dirty]);
+
     const loadConfig = async () => {
         if (!workspacePath || !hypothesisId || !experimentId) {
             message.warning(t('agentBuilder.messages.requiredPath'));
@@ -538,7 +557,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             }
             const payload = await response.json() as InitConfigResponse;
             const resolvedMapId = stringValue(
-                payload.map_id || payload.experiment_context?.map_id || payload.config.env_modules?.[0]?.kwargs?.map_id
+                payload.map_id || payload.experiment_context?.map_id || getEnvModule(payload.config)?.kwargs?.map_id
             ) || 'the_ville';
             setConfig(payload.config);
             setConfigPath(payload.path);
@@ -660,15 +679,19 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     const syncEnvForAgents = (
         baseConfig: InitConfigPayload,
         nextAgents: AgentRecord[],
-        touchedAgent?: AgentRecord,
-        meta?: AgentEditorSaveMeta,
+        changes: { touchedAgent?: AgentRecord; meta?: AgentEditorSaveMeta; locations?: Record<string, string> } = {},
     ): InitConfigPayload => {
-        const envModules = baseConfig.env_modules.map((module, index) => {
-            if (index !== 0) return module;
-            const currentLocations = module.kwargs.initial_locations && typeof module.kwargs.initial_locations === 'object'
-                ? module.kwargs.initial_locations
-                : {};
-            const nextLocations = { ...currentLocations };
+        const { touchedAgent, meta, locations } = changes;
+        const pairs = nextAgents.map((item) => [item.agent_id, getAgentName(item)]);
+        const ids = new Set(nextAgents.map((item) => String(item.agent_id)));
+        const envModules = baseConfig.env_modules.map((module) => {
+            // Other environments can share the roster without accepting town map options.
+            const town = module.module_type === 'PixelTownSocialEnv';
+            const kwargs = module.kwargs || {};
+            const hasPairs = town || 'agent_id_name_pairs' in kwargs;
+            const hasLocations = town || 'initial_locations' in kwargs;
+            if (!hasPairs && !hasLocations) return module;
+            const nextLocations = { ...asRecord(kwargs.initial_locations), ...locations };
             if (touchedAgent) {
                 const nextLocation = (
                     meta?.initial_location
@@ -682,17 +705,17 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                 }
             }
             Object.keys(nextLocations).forEach((agentId) => {
-                if (!nextAgents.some((item) => String(item.agent_id) === agentId)) {
+                if (!ids.has(agentId)) {
                     delete nextLocations[agentId];
                 }
             });
             return {
                 ...module,
                 kwargs: {
-                    ...module.kwargs,
-                    map_id: module.kwargs.map_id || mapId,
-                    agent_id_name_pairs: nextAgents.map((item) => [item.agent_id, getAgentName(item)]),
-                    initial_locations: nextLocations,
+                    ...kwargs,
+                    ...(town ? { map_id: kwargs.map_id || mapId } : {}),
+                    ...(hasPairs ? { agent_id_name_pairs: pairs } : {}),
+                    ...(hasLocations ? { initial_locations: nextLocations } : {}),
                 },
             };
         });
@@ -791,25 +814,12 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                 .filter((item) => item.initialLocation)
                 .map((item) => [String(item.agent.agent_id), item.initialLocation])
         );
-        const baseConfig = syncEnvForAgents(config, nextAgents);
-        const nextConfig = {
-            ...baseConfig,
-            env_modules: baseConfig.env_modules.map((module, index) => index === 0 ? {
-                ...module,
-                kwargs: {
-                    ...module.kwargs,
-                    initial_locations: {
-                        ...asRecord(module.kwargs.initial_locations),
-                        ...importedLocations,
-                    },
-                },
-            } : module),
-        };
-        if (autoSaveOnAgentSave) {
+        const nextConfig = syncEnvForAgents(config, nextAgents, { locations: importedLocations });
+        if (autoSaveOnAgentSave && !dirty) {
             if (!(await persistConfig(nextConfig))) return;
             await onSaved?.();
         } else {
-            setConfig(nextConfig);
+            setConfig(nextConfig, true);
         }
         setAgentPackModalOpen(false);
         message.success(t('agentBuilder.messages.imported', { count: importedAgents.length }));
@@ -860,7 +870,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             message.error(t('agentBuilder.messages.invalidAgents'));
             return;
         }
-        const nextConfig = syncEnvForAgents(config, nextAgents, normalizedAgent, meta);
+        const nextConfig = syncEnvForAgents(config, nextAgents, { touchedAgent: normalizedAgent, meta });
         if (autoSaveOnAgentSave) {
             if (!(await persistConfig(nextConfig))) {
                 return;
@@ -869,14 +879,14 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             await onSaved?.();
             return;
         }
-        setConfig(nextConfig);
+        setConfig(nextConfig, true);
         setAgentModalOpen(false);
     };
 
     const deleteAgent = (agentId: number) => {
         if (!config) return;
         const nextAgents = agents.filter((agent) => agent.agent_id !== agentId);
-        setConfig(syncEnvForAgents(config, nextAgents));
+        setConfig(syncEnvForAgents(config, nextAgents), true);
     };
 
     const invalidateImportPreview = () => {
@@ -937,6 +947,20 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             .map((row) => row.agent as AgentRecord);
         if (!validAgents.length) {
             message.warning(t('agentBuilder.messages.noValidRows'));
+            return;
+        }
+        if (dirty) {
+            // The apply endpoint appends to disk, which can still contain deleted residents.
+            const next = [...agents, ...validAgents];
+            const duplicates = getDuplicateIds(next);
+            if (duplicates.size) {
+                message.error(t('agentBuilder.messages.conflictingIds', { ids: [...duplicates].join(', ') }));
+                return;
+            }
+            setConfig(syncEnvForAgents(config, next), true);
+            closeImport();
+            setImportContent('');
+            message.success(t('agentBuilder.messages.addedToDraft', { count: validAgents.length }));
             return;
         }
         setSaving(true);
@@ -1033,10 +1057,10 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             render: (_, record) => (
                 <Space size="small">
                     <Tooltip title={t('agentBuilder.actions.edit')}>
-                        <Button size="small" aria-label={t('agentBuilder.actions.edit')} icon={<EditOutlined />} onClick={() => openEditAgent(record)} />
+                        <Button size="small" aria-label={t('agentBuilder.actions.edit')} icon={<EditOutlined />} disabled={saving} onClick={() => openEditAgent(record)} />
                     </Tooltip>
-                    <Popconfirm title={t('agentBuilder.messages.deleteConfirm')} onConfirm={() => deleteAgent(record.agent_id)}>
-                        <Button size="small" aria-label={t('agentBuilder.actions.delete')} danger icon={<DeleteOutlined />} />
+                    <Popconfirm disabled={saving} title={t('agentBuilder.messages.deleteConfirm')} onConfirm={() => deleteAgent(record.agent_id)}>
+                        <Button size="small" aria-label={t('agentBuilder.actions.delete')} disabled={saving} danger icon={<DeleteOutlined />} />
                     </Popconfirm>
                 </Space>
             ),
@@ -1070,14 +1094,23 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                 extra={
                     <Space wrap>
                         <LanguageToggle />
-                        <Button icon={<FolderOpenOutlined />} onClick={loadConfig} loading={loading} disabled={saving}>
-                            {t('agentBuilder.actions.load')}
-                        </Button>
+                        <Popconfirm
+                            disabled={!dirty || saving || loading}
+                            title={t('agentBuilder.messages.discardDraft')}
+                            okText={t('agentBuilder.actions.discardAndLoad')}
+                            cancelText={t('agentBuilder.actions.cancel')}
+                            onConfirm={loadConfig}
+                        >
+                            <Button icon={<FolderOpenOutlined />} onClick={dirty ? undefined : loadConfig}
+                                loading={loading} disabled={saving}>
+                                {t('agentBuilder.actions.load')}
+                            </Button>
+                        </Popconfirm>
                         <Button
                             type="primary"
                             icon={<SaveOutlined />}
                             onClick={saveConfig}
-                            disabled={!config || hasInvalidAgents}
+                            disabled={!config || !agents.length || hasInvalidAgents}
                             loading={saving}
                         >
                             {t('agentBuilder.actions.save')}
@@ -1089,7 +1122,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={24} lg={12}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.workspace')}
-                                readOnly={embedded || saving}
+                                readOnly={embedded || saving || loading}
                                 value={workspacePath}
                                 onChange={(event) => setWorkspacePath(event.target.value)}
                                 placeholder="/path/to/workspace"
@@ -1098,7 +1131,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={12} lg={6}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.hypothesis')}
-                                readOnly={embedded || saving}
+                                readOnly={embedded || saving || loading}
                                 value={hypothesisId}
                                 onChange={(event) => setHypothesisId(event.target.value)}
                             />
@@ -1106,7 +1139,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={12} lg={6}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.experiment')}
-                                readOnly={embedded || saving}
+                                readOnly={embedded || saving || loading}
                                 value={experimentId}
                                 onChange={(event) => setExperimentId(event.target.value)}
                             />
@@ -1117,6 +1150,10 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Alert type="warning" showIcon style={{ marginTop: 12 }}
                             message={t('agentBuilder.messages.targetChanged')} />
                     )}
+                    {dirty && config && (
+                        <Alert type="warning" showIcon style={{ marginTop: 12 }}
+                            message={agents.length ? t('agentBuilder.messages.unsaved') : t('agentBuilder.messages.emptyDraft')} />
+                    )}
                     {configPath && (
                         <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>
                             {t('agentBuilder.messages.loadedFrom')} <Text code>{configPath}</Text>
@@ -1126,16 +1163,19 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                     <Divider />
 
                     <Space wrap className="agent-studio-action-bar">
-                        <Button type="primary" icon={<PlusOutlined />} onClick={openCreateAgent} disabled={!config}>
+                        <Button type="primary" icon={<PlusOutlined />} onClick={openCreateAgent} disabled={!config || saving}>
                             {t('agentBuilder.actions.addAgent')}
                         </Button>
-                        <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)} disabled={!config || saving}>
+                        <Button icon={<ImportOutlined />} disabled={!config || saving} onClick={() => {
+                            if (dirty) setImportMode('append');
+                            setImportModalOpen(true);
+                        }}>
                             {t('agentBuilder.actions.batchImport')}
                         </Button>
-                        <Button icon={<ImportOutlined />} onClick={() => setAgentPackModalOpen(true)} disabled={!config}>
+                        <Button icon={<ImportOutlined />} onClick={() => setAgentPackModalOpen(true)} disabled={!config || saving}>
                             {t('agentBuilder.actions.addFromAgentPack')}
                         </Button>
-                        <Button icon={<ImportOutlined />} onClick={() => setAgentPackZipImportOpen(true)} disabled={!config}>
+                        <Button icon={<ImportOutlined />} onClick={() => setAgentPackZipImportOpen(true)} disabled={!config || saving}>
                             {t('agentBuilder.actions.importAgentPackZip')}
                         </Button>
                         <Button icon={<ExportOutlined />} onClick={exportAgents} disabled={!config || !agents.length}>
@@ -1189,7 +1229,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                     <Button key="cancel" disabled={saving} onClick={closeImport}>{t('agentBuilder.actions.cancel')}</Button>,
                     <Button key="preview" disabled={saving || readingImport} onClick={previewImport}>{t('agentBuilder.actions.preview')}</Button>,
                     <Button key="apply" type="primary" loading={saving} disabled={!config || !importPreview?.valid_count} onClick={applyImport}>
-                        {t('agentBuilder.actions.applyValidRows')}
+                        {dirty ? t('agentBuilder.actions.addToDraft') : t('agentBuilder.actions.applyValidRows')}
                     </Button>,
                 ]}
                 width="82vw"
@@ -1201,6 +1241,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         showIcon
                         message={t('agentBuilder.import.help')}
                     />
+                    {dirty && <Alert type="warning" showIcon message={t('agentBuilder.messages.draftImport')} />}
                     <Row gutter={12}>
                         <Col span={12}>
                             <Radio.Group value={importFormat} disabled={saving} onChange={(event) => {
@@ -1215,7 +1256,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col span={12} style={{ textAlign: 'right' }}>
                             <Radio.Group value={importMode} disabled={saving} onChange={(event) => setImportMode(event.target.value)}>
                                 <Radio.Button value="append">{t('agentBuilder.import.append')}</Radio.Button>
-                                <Radio.Button value="replace">{t('agentBuilder.import.replace')}</Radio.Button>
+                                <Radio.Button value="replace" disabled={dirty}>{t('agentBuilder.import.replace')}</Radio.Button>
                             </Radio.Group>
                         </Col>
                     </Row>
@@ -1286,9 +1327,10 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         showSearch
                         optionFilterProp="label"
                     />
+                    {dirty && <Alert type="warning" showIcon message={t('agentBuilder.messages.draftImport')} />}
                     <Radio.Group value={agentPackImportMode} onChange={(event) => setAgentPackImportMode(event.target.value)}>
                         <Radio.Button value="append">{t('agentBuilder.import.append')}</Radio.Button>
-                        <Radio.Button value="replace">{t('agentBuilder.import.replace')}</Radio.Button>
+                        <Radio.Button value="replace" disabled={dirty}>{t('agentBuilder.import.replace')}</Radio.Button>
                     </Radio.Group>
                     {selectedAgentPack && (
                         <Table<AgentPackAgent>

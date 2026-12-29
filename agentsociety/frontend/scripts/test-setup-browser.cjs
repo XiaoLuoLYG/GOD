@@ -42,7 +42,8 @@ test('Batch append syncs saved residents and retries without another import or s
     if (path.endsWith('/import-preview')) return reply({ valid_count: 1, invalid_count: 0, rows: [{ row_index: 1, valid: true, agent, errors: [] }] })
     if (path.endsWith('/agents/apply')) {
       changes.push(request.postDataJSON().mode)
-      return reply({ config: { ...config, agents: [agent] } })
+      config.agents = [agent]
+      return reply({ config })
     }
     if (path.endsWith('/sync-agents')) {
       const retry = changes.includes('sync')
@@ -66,6 +67,24 @@ test('Batch append syncs saved residents and retries without another import or s
   assert.deepEqual(changes, ['append', 'sync'])
   await page.getByRole('button', { name: 'Retry live sync' }).click()
   await batch.waitFor({ state: 'hidden' })
+  assert.deepEqual(changes, ['append', 'sync', 'sync'])
+
+  await page.getByRole('button', { name: 'Add Agent' }).first().click()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await page.locator('.ant-popconfirm .ant-btn-primary').click()
+  await page.getByText(/Add or import at least one/).waitFor()
+  const close = page.locator('.ant-drawer-close:visible').last()
+  const prompts = []
+  page.on('dialog', dialog => {
+    prompts.push(dialog.message())
+    return prompts.length === 1 ? dialog.dismiss() : dialog.accept()
+  })
+  await close.click()
+  assert(await batch.isVisible())
+  await close.click()
+  await batch.waitFor({ state: 'hidden' })
+  assert.equal(prompts.length, 2)
+  assert.match(prompts[0], /Discard unsaved changes/)
   assert.deepEqual(changes, ['append', 'sync', 'sync'])
 })
 
