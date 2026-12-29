@@ -510,7 +510,7 @@ def _map_info_response(
         if not name or not image:
             continue
         try:
-            image_path = tileset_image_path(package, index)
+            tileset_image_path(package, index, tiled_map=tiled_map)
         except Exception:
             continue
         tilesets.append(

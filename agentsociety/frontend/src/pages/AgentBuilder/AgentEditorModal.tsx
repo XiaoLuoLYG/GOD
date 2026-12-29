@@ -32,6 +32,8 @@ import {
 import { useTranslation } from 'react-i18next';
 import { fetchCustom, resolveAppUrl } from '../../components/fetch';
 import PackageImportModal from '../../components/PackageImportModal';
+import ImageModelField from '../../components/ImageModelField';
+import { emptyImageConfig, updateImageConfig } from '../../utils/imageConfig';
 import { localizeMapDisplayName, localizeMapLocationName } from '../../utils/runtimeLocalization';
 import {
     copyResident,
@@ -159,13 +161,6 @@ const parseAgentPackAgentSelectionKey = (value?: string) => {
     } catch {
         return null;
     }
-};
-
-const defaultImageConfig = {
-    image_provider: 'openai',
-    image_api_base: 'https://api.openai.com/v1',
-    image_model: 'gpt-image-1.5',
-    image_api_key: '',
 };
 
 const allStepKeys = ['seed', 'identity', 'appearance', 'personality', 'daily', 'review'] as const;
@@ -347,7 +342,8 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     const [photoFile, setPhotoFile] = useState<File | null>(null);
     const [photoPreviewUrl, setPhotoPreviewUrl] = useState('');
     const [characterAsset, setCharacterAsset] = useState<CharacterAsset | null>(null);
-    const [imageConfig, setImageConfig] = useState(defaultImageConfig);
+    const [imageConfig, setImageConfig] = useState(emptyImageConfig);
+    const [defaultImageModel, setDefaultImageModel] = useState('');
     const [groups, setGroups] = useState<StudioGroup[]>([]);
     const [selectedChoices, setSelectedChoices] = useState<Record<string, string>>({});
     const [customChoices, setCustomChoices] = useState<Record<string, string>>({});
@@ -903,7 +899,8 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         setPhotoFile(null);
         setPhotoPreviewUrl('');
         setCharacterAsset(nextCharacterAsset);
-        setImageConfig(defaultImageConfig);
+        setImageConfig(emptyImageConfig);
+        setDefaultImageModel('');
         setSelectedChoices(draft.selected);
         setCustomChoices(draft.custom);
         setGroups(draft.groups);
@@ -942,11 +939,24 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, autoGeneratePending]);
 
-    const selectCharacterPhoto = (file: File) => {
+    const selectCharacterPhoto = async (file: File) => {
         setPhotoName(file.name);
         setPhotoFile(file);
         setPhotoPreviewUrl(URL.createObjectURL(file));
         setCharacterAsset(null);
+
+        const signal = generationScope.current?.signal;
+        if (photoFile || !signal || signal.aborted) return;
+        try {
+            const response = await fetchCustom('/api/v1/god/setup/status', { signal });
+            if (!response.ok) throw new Error(response.statusText);
+            const { image_model_config: config, image_model_default } = await response.json();
+            if (signal.aborted || !config) return;
+            setDefaultImageModel(image_model_default || '');
+            setImageConfig((current) => updateImageConfig(config, imageConfig, current));
+        } catch (error) {
+            if (!signal.aborted) message.warning(error instanceof Error ? error.message : String(error));
+        }
     };
 
     const requestCharacterGeneration = async () => {
@@ -983,7 +993,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             setCharacterAsset(nextAsset);
             const nextPatch = patchFromSelections(selectedChoices, customChoices, groups, nextAsset, photoFile.name);
             applyProfilePatch(nextPatch, selectedChoices, customChoices, nextAsset, photoFile.name);
-            setImageConfig((current) => ({ ...current, image_api_key: '' }));
+            setImageConfig((current) => updateImageConfig({}, imageConfig, current));
             message.success(copy('characterGenerated'));
         } catch (error) {
             if (!signal.aborted) message.error(copy('characterFailed', { error: error instanceof Error ? error.message : String(error) }));
@@ -1382,7 +1392,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                     <Form.Item label={copy('photoReference')}>
                         <Upload
                             beforeUpload={(file) => {
-                                selectCharacterPhoto(file);
+                                void selectCharacterPhoto(file);
                                 return false;
                             }}
                             showUploadList={false}
@@ -1437,13 +1447,12 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_base: event.target.value }))}
                                 />
                             </Form.Item>
-                            <Form.Item label="IMAGE_GEN_MODEL_NAME">
-                                <Input
-                                    value={imageConfig.image_model}
-                                    onChange={(event) => setImageConfig((current) => ({ ...current, image_model: event.target.value }))}
-                                />
-                            </Form.Item>
-                            <Form.Item label="IMAGE_GEN_API_KEY">
+                            <ImageModelField
+                                config={imageConfig}
+                                defaultModel={defaultImageModel}
+                                onChange={(image_model) => setImageConfig((current) => ({ ...current, image_model }))}
+                            />
+                            <Form.Item label="IMAGE_GEN_API_KEY" extra={copy('imageKeyHint')}>
                                 <Input.Password
                                     value={imageConfig.image_api_key}
                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_key: event.target.value }))}

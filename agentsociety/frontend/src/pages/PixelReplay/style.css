@@ -184,7 +184,7 @@
 .pixel-agent-name-label {
     position: absolute;
     z-index: 16;
-    max-width: 96px;
+    box-sizing: border-box;
     padding: 2px 4px;
     overflow: hidden;
     border: 1px solid rgba(255, 255, 255, 0.16);

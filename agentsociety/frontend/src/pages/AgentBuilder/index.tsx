@@ -973,7 +973,10 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             }
         } catch (error) {
             message.error(t('agentBuilder.messages.applyImportFailed', { error: error instanceof Error ? error.message : String(error) }));
+            return;
         }
+        // Apply already saved the config. Live sync can add residents, but cannot remove them.
+        if (importMode === 'append') await onSaved?.();
     };
 
     const agentColumns: ColumnsType<AgentRecord> = [

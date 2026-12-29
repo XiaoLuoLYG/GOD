@@ -30,12 +30,13 @@ Example::
         answer = await society.ask("当前有多少智能体？")
 """
 
-import asyncio
 import json
+from contextlib import AsyncExitStack
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+from agentsociety2._step import run_step_tasks
 from agentsociety2.env import RouterBase
 from agentsociety2.agent import AgentBase
 from agentsociety2.society.helper import AgentSocietyHelper
@@ -203,6 +204,12 @@ class AgentSociety:
             columns,
         )
 
+        await self._write_agent_profiles(self._agents)
+        self._agent_profiles_persisted = True
+
+    async def _write_agent_profiles(self, agents: Sequence[AgentBase]) -> None:
+        if self._replay_writer is None:
+            return
         rows = [
             {
                 "id": agent.id,
@@ -210,11 +217,10 @@ class AgentSociety:
                 "profile": _json_safe_profile(agent.get_profile()),
                 "created_at": self._t,
             }
-            for agent in self._agents
+            for agent in agents
         ]
         if rows:
             await self._replay_writer.write_batch(AGENT_PROFILE_TABLE_NAME, rows)
-        self._agent_profiles_persisted = True
 
     async def init(self):
         # Replay writer: use provided one or create it before env init so
@@ -245,29 +251,19 @@ class AgentSociety:
 
         for agent in new_agents:
             await agent.init(env=self._env_router)
-            self._agents.append(agent)
-
-        if self._replay_writer is not None:
-            rows = [
-                {
-                    "id": agent.id,
-                    "name": agent.name,
-                    "profile": _json_safe_profile(agent.get_profile()),
-                    "created_at": self._t,
-                }
-                for agent in new_agents
-            ]
-            await self._replay_writer.write_batch(AGENT_PROFILE_TABLE_NAME, rows)
+        # A retry skips active IDs. Publish the batch only after its profiles commit.
+        await self._write_agent_profiles(new_agents)
+        self._agents.extend(new_agents)
 
     async def close(self):
-        for agent in self._agents:
-            await agent.close()
-        await self._env_router.close()
-
-        # Close replay writer
-        if self._replay_writer is not None:
-            await self._replay_writer.close()
-            self._replay_writer = None
+        # Preserve agent → environment → writer order even if a close fails.
+        async with AsyncExitStack() as stack:
+            if self._replay_writer is not None:
+                stack.push_async_callback(self._replay_writer.close)
+                self._replay_writer = None
+            stack.push_async_callback(self._env_router.close)
+            for agent in reversed(self._agents):
+                stack.push_async_callback(agent.close)
 
     # context manager
     async def __aenter__(self):
@@ -282,10 +278,7 @@ class AgentSociety:
 
         :param tick: 本步时间跨度（秒）。
         """
-        tasks = []
-        for agent in self._agents:
-            tasks.append(agent.step(tick, self._t))
-        await asyncio.gather(*tasks)
+        await run_step_tasks(*(agent.step(tick, self._t) for agent in self._agents))
         await self._env_router.step(tick, self._t)
         self._t += timedelta(seconds=tick)
         self._env_router.sync_simulation_clock(self._t)

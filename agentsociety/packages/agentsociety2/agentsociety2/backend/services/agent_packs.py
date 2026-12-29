@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import base64
 import json
 from pathlib import Path
@@ -17,7 +17,6 @@ import yaml
 from agentsociety2.backend.services import package_archives
 from agentsociety2.backend.services.map_packages import (
     agentsociety_root,
-    is_within,
     maps_root,
     safe_resolve,
 )
@@ -253,18 +252,16 @@ def import_agent_pack_zip(
         manifest = _load_structured(manifest_path)
         pack_id = _sanitize_pack_id(str(requested_pack_id or manifest.get("pack_id") or manifest_path.parent.name))
         target = agent_packs_root(root) / pack_id
-        if target.exists():
-            if not overwrite:
-                raise FileExistsError(f"AgentPack already exists: {pack_id}")
-            shutil.rmtree(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(manifest_path.parent, target)
-        _rewrite_agent_pack_manifest_id(target, pack_id)
-    pack = load_agent_pack_by_manifest(_manifest_path_for_dir(target) or target / "agent_pack.yaml")
-    if not pack.validation.ok:
-        shutil.rmtree(target, ignore_errors=True)
-        raise ValueError(f"Imported AgentPack is invalid: {pack.validation.errors}")
-    return pack
+        with package_archives.staged_install(
+            target, overwrite=overwrite, conflict=f"AgentPack already exists: {pack_id}",
+        ) as incoming:
+            shutil.copytree(manifest_path.parent, incoming)
+            _rewrite_agent_pack_manifest_id(incoming, pack_id)
+            pack = load_agent_pack_by_manifest(incoming / manifest_path.name)
+            if not pack.validation.ok:
+                raise ValueError(f"Imported AgentPack is invalid: {pack.validation.errors}")
+    target = target.resolve()
+    return replace(pack, package_path=target, manifest_path=target / manifest_path.name)
 
 
 def save_agent_pack_from_agent(

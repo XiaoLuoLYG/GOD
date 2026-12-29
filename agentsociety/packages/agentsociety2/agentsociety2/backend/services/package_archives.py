@@ -2,16 +2,92 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
+from hashlib import blake2b
 from pathlib import Path
 import re
 import shutil
+import stat
 import tempfile
+from threading import Lock
 from typing import BinaryIO
+from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
 IGNORED_ARCHIVE_PREFIXES = ("__MACOSX/",)
+_install_lock = Lock()
+
+
+def destination_stamp(path: Path) -> bytes | None:
+    """Fingerprint nested file versions without reading replay or asset contents."""
+    try:
+        root = path.lstat()
+    except FileNotFoundError:
+        return None
+
+    digest = blake2b(digest_size=16)
+    pending = [(path, root)]
+    try:
+        while pending:
+            current, info = pending.pop()
+            version = (
+                str(current.relative_to(path)), info.st_dev, info.st_ino, info.st_mode,
+                info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+            )
+            digest.update(repr(version).encode("utf-8", "surrogatepass"))
+            # lstat skips symlink targets. Junctions on Windows are reparse points.
+            if stat.S_ISDIR(info.st_mode) and not (
+                getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            ):
+                pending.extend((child, child.lstat()) for child in sorted(current.iterdir()))
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise FileExistsError("Destination changed during inspection. Preview the package again.") from exc
+    return digest.digest()
+
+
+@contextmanager
+def staged_install(target: Path, *, overwrite: bool, conflict: str) -> Iterator[Path]:
+    """Prepare a package on the destination filesystem before replacing an existing directory."""
+    def identity() -> bytes | None:
+        try:
+            current = target.lstat()
+        except FileNotFoundError:
+            return None
+        if not overwrite or not stat.S_ISDIR(current.st_mode):
+            raise FileExistsError(conflict)
+        return destination_stamp(target)
+
+    original = identity()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=".god-install-", dir=target.parent))
+    incoming = work / "incoming"
+    previous = work / "previous"
+    installed = False
+    try:
+        yield incoming
+        # Serialize the final check and moves, never package copying or validation.
+        with _install_lock:
+            if identity() != original:
+                raise FileExistsError(conflict)
+            if original is not None:
+                target.rename(previous)
+            try:
+                incoming.rename(target)
+                installed = True
+            except BaseException:
+                if original is not None:
+                    try:
+                        previous.rename(target)
+                    except OSError as exc:
+                        raise OSError(f"Could not restore {target}. Original package kept at {previous}") from exc
+                raise
+    finally:
+        # If both moves failed, the backup is the user's only copy.
+        if installed or not previous.exists():
+            shutil.rmtree(work, ignore_errors=True)
 
 
 def is_within(path: Path, root: Path) -> bool:
@@ -80,7 +156,8 @@ def archive_copy_path(
 ) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     safe_id = sanitize_id(resource_id)
-    filename = f"{safe_id}-{stamp}-{suffix}.zip"
+    # A previous response for this ID may still be streaming in the same second.
+    filename = f"{safe_id}-{stamp}-{uuid4().hex}-{suffix}.zip"
     target = god_root / ".god" / "exports" / category / filename
     target.parent.mkdir(parents=True, exist_ok=True)
     return target
