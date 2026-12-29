@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import yaml
+from contextlib import AsyncExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -231,6 +232,8 @@ class ExperimentRunner:
         self,
         agent_args: List[Dict[str, Any]],
         agent_backend: Any = None,
+        *,
+        rollback: AsyncExitStack | None = None,
     ) -> List[AgentBase]:
         """创建 agent 实例。"""
         agents = []
@@ -273,6 +276,9 @@ class ExperimentRunner:
                 agent_backend,
             )
             agent = agent_class(**init_kwargs)
+            if rollback is not None:
+                # The next constructor may fail before the caller receives the list.
+                rollback.push_async_callback(agent.close)
             agents.append(agent)
 
         return agents

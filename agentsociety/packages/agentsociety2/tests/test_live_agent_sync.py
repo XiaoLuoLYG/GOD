@@ -15,6 +15,7 @@ from fastapi import HTTPException
 
 from agentsociety2.backend.routers import live_experiments as live
 from agentsociety2.env import RouterBase
+from agentsociety2.society import cli
 from agentsociety2.society.society import AgentSociety
 
 CUSTOM = Path(__file__).resolve().parents[3] / "custom"
@@ -34,7 +35,7 @@ def resident(number):
 
 
 @pytest.mark.parametrize(
-    "failure", ["town", "resident", "profiles", "cancel", "duplicate", "existing"]
+    "failure", ["constructor", "town", "resident", "profiles", "cancel", "duplicate", "existing"]
 )
 def test_hot_load_failure_keeps_existing_town_and_allows_full_retry(tmp_path, monkeypatch, failure):
     async def scenario():
@@ -48,7 +49,11 @@ def test_hot_load_failure_keeps_existing_town_and_allows_full_retry(tmp_path, mo
                 {
                     "env_modules": [{"module_type": "PixelTownSocialEnv"}],
                     "agents": [
-                        {"agent_id": i, "agent_type": "ScriptedPixelTownAgent", "kwargs": {"id": i}}
+                        {
+                            "agent_id": i,
+                            "agent_type": "ScriptedPixelTownAgent",
+                            "kwargs": {"id": i, "profile": {"name": f"Resident {i}"}},
+                        }
                         for i in (1, 2, 3)
                     ],
                 }
@@ -79,8 +84,14 @@ def test_hot_load_failure_keeps_existing_town_and_allows_full_retry(tmp_path, mo
             candidates = [resident(2), resident(last_id)]
             for agent in candidates:
                 agent.close = AsyncMock()
+
+            def make_resident(id, **kwargs):
+                if failure == "constructor" and id == 3:
+                    raise RuntimeError("constructor failed")
+                return candidates[id - 2]
+
             with monkeypatch.context() as patch:
-                patch.setattr(session.runner, "_create_agents", lambda *a, **kw: candidates)
+                patch.setattr(cli, "get_registered_agent_modules", lambda: [("ScriptedPixelTownAgent", make_resident)])
                 if failure == "town":
                     register = town.add_agent
 
@@ -114,11 +125,14 @@ def test_hot_load_failure_keeps_existing_town_and_allows_full_retry(tmp_path, mo
             assert (await town.dump()) == before
             assert config.read_bytes() == original
             assert session.status == "waiting"
-            for agent in candidates:
-                agent.close.assert_awaited_once()
+            candidates[0].close.assert_awaited_once()
+            if failure == "constructor":
+                candidates[1].close.assert_not_called()
+            else:
+                candidates[1].close.assert_awaited_once()
 
             monkeypatch.setattr(
-                session.runner, "_create_agents", lambda *a, **kw: [resident(2), resident(3)]
+                cli, "get_registered_agent_modules", lambda: [("ScriptedPixelTownAgent", Resident)]
             )
             result = await session.sync_agents_from_config()
             assert result.added_agent_ids == [2, 3]

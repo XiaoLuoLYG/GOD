@@ -371,19 +371,24 @@ class LiveExperimentSession:
                 }
                 for agent in config.agents
             ]
-            agents = self.runner._create_agents(
-                agent_args,
-                agent_backend=config.agent_backend,
-            )
+            async with AsyncExitStack() as rollback:
+                rollback.push_async_callback(env_router.close)
+                agents = self.runner._create_agents(
+                    agent_args,
+                    agent_backend=config.agent_backend,
+                    rollback=rollback,
+                )
 
-            self.society = AgentSociety(
-                agents=agents,
-                env_router=env_router,
-                start_t=datetime.fromisoformat(steps_config.start_t),
-                run_dir=self.run_dir,
-                enable_replay=True,
-                replay_writer=self.replay_writer,
-            )
+                self.society = AgentSociety(
+                    agents=agents,
+                    env_router=env_router,
+                    start_t=datetime.fromisoformat(steps_config.start_t),
+                    run_dir=self.run_dir,
+                    enable_replay=True,
+                    replay_writer=self.replay_writer,
+                )
+                # AgentSociety now owns cleanup, including an interrupted init.
+                rollback.pop_all()
             await self.society.init()
         await self._restore_from_replay_tail()
         self.status = "waiting"
@@ -588,10 +593,6 @@ class LiveExperimentSession:
             custom_root = _find_custom_root(self.run_dir)
             if custom_root is not None:
                 scan_and_register_custom_modules(custom_root)
-            new_agents = self.runner._create_agents(
-                agent_args,
-                agent_backend=config.agent_backend,
-            )
 
             initial_locations: dict[str, str] = {}
             for module in config.env_modules:
@@ -602,8 +603,11 @@ class LiveExperimentSession:
                     )
 
             async with AsyncExitStack() as rollback:
-                for agent in new_agents:
-                    rollback.push_async_callback(agent.close)
+                new_agents = self.runner._create_agents(
+                    agent_args,
+                    agent_backend=config.agent_backend,
+                    rollback=rollback,
+                )
                 added_ids = [agent.id for agent in new_agents]
                 if len(set(added_ids)) != len(added_ids) or added_ids != [
                     item["agent_id"] for item in agent_args

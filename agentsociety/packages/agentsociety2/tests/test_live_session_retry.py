@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from agentsociety2.backend.routers import live_experiments as live
 from agentsociety2.env import RouterBase
+from agentsociety2.society import cli
 
 
 class OfflineRouter(RouterBase):
@@ -276,3 +277,26 @@ def test_cancel_auto_between_steps_keeps_completed_work(experiment, monkeypatch)
             await session.stop()
 
     asyncio.run(scenario())
+
+
+def test_failed_constructor_closes_earlier_residents_and_router(experiment, tmp_path, monkeypatch):
+    first = resident()
+    router = OfflineRouter([])
+    router.close = AsyncMock()
+    config = tmp_path / "hypothesis_demo/experiment_1/init/init_config.json"
+    payload = json.loads(config.read_text())
+    payload["agents"].append({"agent_id": 2, "agent_type": "Resident", "kwargs": {"id": 2}})
+    config.write_text(json.dumps(payload))
+
+    def create(id, **kwargs):
+        if id == 2:
+            raise RuntimeError("constructor failed")
+        return first
+
+    monkeypatch.setattr(cli, "get_registered_agent_modules", lambda: [("Resident", create)])
+    monkeypatch.setattr(live, "CodeGenRouter", lambda **kwargs: router)
+    with pytest.raises(RuntimeError, match="constructor failed"):
+        asyncio.run(live.LiveExperimentManager().get_or_create(**experiment))
+    first.init.assert_not_called()
+    first.close.assert_awaited_once()
+    router.close.assert_awaited_once()
