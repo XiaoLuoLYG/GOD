@@ -51,6 +51,9 @@ export default {
         invalid: 'Invalid',
     },
     import: {
+        format: 'File format',
+        mode: 'Import mode',
+        content: 'CSV or JSON content to import',
         title: 'Batch Import Agents',
         help: 'CSV requires agent_id, agent_type, name. Optional columns include profile.*, kwargs.*, profile_json, kwargs_json.',
         auto: 'Auto',

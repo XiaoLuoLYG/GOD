@@ -327,6 +327,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     onSave,
 }) => {
     const { t, i18n } = useTranslation();
+    const fieldPrefix = React.useId();
     const copy = (key: string, values?: Record<string, unknown>) => t(`agentBuilder.studio.${key}`, values) as string;
     const [currentStep, setCurrentStep] = useState(0);
     const [duplicating, setDuplicating] = useState(false);
@@ -1284,7 +1285,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                             alt={copy('characterAlt')}
                         />
                     ) : (
-                        <div className="agent-studio-preview-placeholder" aria-label={copy('characterAlt')}>
+                        <div className="agent-studio-preview-placeholder" role="img" aria-label={copy('characterAlt')}>
                             <span className="agent-studio-preview-head" />
                             <span className="agent-studio-preview-body-shape" />
                             <span className="agent-studio-preview-leg left" />
@@ -1312,10 +1313,11 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         <div className="agent-studio-grid">
             <div className="agent-studio-main">
                 <div className="agent-studio-field-row">
-                    <Form.Item label={t('agentBuilder.fields.agentId')} required
+                    <Form.Item label={t('agentBuilder.fields.agentId')} htmlFor={`${fieldPrefix}-id`} required
                         validateStatus={invalidId ? 'error' : undefined}
                         help={invalidId ? copy('chooseId', { min: minAgentId }) : undefined}>
                         <InputNumber
+                            id={`${fieldPrefix}-id`}
                             min={minAgentId}
                             value={agentId}
                             onChange={(value) => {
@@ -1325,9 +1327,10 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                             style={{ width: '100%' }}
                         />
                     </Form.Item>
-                    <Form.Item label={t('agentBuilder.fields.agentType')} required>
+                    <Form.Item label={t('agentBuilder.fields.agentType')} htmlFor={`${fieldPrefix}-type`} required>
                         {agentClasses.length ? (
                             <Select
+                                id={`${fieldPrefix}-type`}
                                 value={agentType}
                                 onChange={setAgentType}
                                 showSearch
@@ -1337,13 +1340,14 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                                 }))}
                             />
                         ) : (
-                            <Input value={agentType} onChange={(event) => setAgentType(event.target.value)} />
+                            <Input id={`${fieldPrefix}-type`} value={agentType} onChange={(event) => setAgentType(event.target.value)} />
                         )}
                     </Form.Item>
-                    <Form.Item label={t('agentBuilder.fields.name')} required
+                    <Form.Item label={t('agentBuilder.fields.name')} htmlFor={`${fieldPrefix}-name`} required
                         validateStatus={invalidName ? 'error' : undefined}
                         help={invalidName ? copy('chooseName') : undefined}>
                         <Input
+                            id={`${fieldPrefix}-name`}
                             value={name}
                             onChange={(event) => {
                                 setName(event.target.value);
@@ -1353,8 +1357,9 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                         />
                     </Form.Item>
                 </div>
-                <Form.Item label={copy('seedPrompt')}>
+                <Form.Item label={copy('seedPrompt')} htmlFor={`${fieldPrefix}-seed`}>
                     <Input.TextArea
+                        id={`${fieldPrefix}-seed`}
                         rows={4}
                         value={sourcePrompt}
                         onChange={(event) => setSourcePrompt(event.target.value)}
@@ -1368,6 +1373,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                     </div>
                     <Space.Compact style={{ width: '100%' }}>
                         <Select
+                            aria-label={copy('agentHub')}
                             loading={agentPacksLoading}
                             value={selectedPackAgent}
                             onChange={setSelectedPackAgent}
@@ -1386,8 +1392,8 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                     </Button>
                 </div>
                 <div className="agent-studio-field-row compact">
-                    <Form.Item label="MBTI">
-                        <Input value={mbti} onChange={(event) => setMbti(event.target.value.toUpperCase())} placeholder="INTP / ENFJ" maxLength={4} />
+                    <Form.Item label="MBTI" htmlFor={`${fieldPrefix}-mbti`}>
+                        <Input id={`${fieldPrefix}-mbti`} value={mbti} onChange={(event) => setMbti(event.target.value.toUpperCase())} placeholder="INTP / ENFJ" maxLength={4} />
                     </Form.Item>
                     <Form.Item label={copy('photoReference')}>
                         <Upload
@@ -1434,15 +1440,17 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                             </div>
                         </div>
                         <div className="agent-studio-field-row image-config">
-                            <Form.Item label="IMAGE_GEN_PROVIDER">
+                            <Form.Item label="IMAGE_GEN_PROVIDER" htmlFor={`${fieldPrefix}-provider`}>
                                 <Select
+                                    id={`${fieldPrefix}-provider`}
                                     value={imageConfig.image_provider}
                                     onChange={(value) => setImageConfig((current) => ({ ...current, image_provider: value }))}
                                     options={[{ value: 'openai', label: 'openai' }]}
                                 />
                             </Form.Item>
-                            <Form.Item label="IMAGE_GEN_API_BASE">
+                            <Form.Item label="IMAGE_GEN_API_BASE" htmlFor={`${fieldPrefix}-api-base`}>
                                 <Input
+                                    id={`${fieldPrefix}-api-base`}
                                     value={imageConfig.image_api_base}
                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_base: event.target.value }))}
                                 />
@@ -1452,8 +1460,9 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                                 defaultModel={defaultImageModel}
                                 onChange={(image_model) => setImageConfig((current) => ({ ...current, image_model }))}
                             />
-                            <Form.Item label="IMAGE_GEN_API_KEY" extra={copy('imageKeyHint')}>
+                            <Form.Item label="IMAGE_GEN_API_KEY" htmlFor={`${fieldPrefix}-api-key`} extra={copy('imageKeyHint')}>
                                 <Input.Password
+                                    id={`${fieldPrefix}-api-key`}
                                     value={imageConfig.image_api_key}
                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_key: event.target.value }))}
                                     autoComplete="off"
@@ -1492,7 +1501,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                 <div className="agent-studio-choice-header">
                     <Text strong>{group.title}</Text>
                     <Tooltip title={copy('rerollTooltip')}>
-                        <Button size="small" icon={<ReloadOutlined />} onClick={() => rerollOptions(group.id)} loading={generating} />
+                        <Button size="small" aria-label={`${copy('reroll')} · ${group.title}`} icon={<ReloadOutlined />} onClick={() => rerollOptions(group.id)} loading={generating} />
                     </Tooltip>
                 </div>
                 <div className="agent-studio-choice-list">
@@ -1616,11 +1625,11 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                         label: copy('advancedJson'),
                         children: (
                             <Space direction="vertical" style={{ width: '100%' }}>
-                                <Form.Item label={t('agentBuilder.fields.profileJson')}>
-                                    <Input.TextArea rows={9} value={profileJsonText} onChange={(event) => setProfileJsonText(event.target.value)} spellCheck={false} />
+                                <Form.Item label={t('agentBuilder.fields.profileJson')} htmlFor={`${fieldPrefix}-profile`}>
+                                    <Input.TextArea id={`${fieldPrefix}-profile`} rows={9} value={profileJsonText} onChange={(event) => setProfileJsonText(event.target.value)} spellCheck={false} />
                                 </Form.Item>
-                                <Form.Item label={t('agentBuilder.fields.extraKwargsJson')}>
-                                    <Input.TextArea rows={6} value={kwargsJsonText} onChange={(event) => setKwargsJsonText(event.target.value)} spellCheck={false} />
+                                <Form.Item label={t('agentBuilder.fields.extraKwargsJson')} htmlFor={`${fieldPrefix}-extra`}>
+                                    <Input.TextArea id={`${fieldPrefix}-extra`} rows={6} value={kwargsJsonText} onChange={(event) => setKwargsJsonText(event.target.value)} spellCheck={false} />
                                 </Form.Item>
                             </Space>
                         ),
@@ -1648,6 +1657,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             title={editingAgentId === null || duplicating ? t('agentBuilder.editor.addTitle') : t('agentBuilder.editor.editTitle')}
             open={open}
             onCancel={requestClose}
+            className="agent-studio-dialog"
             keyboard={!confirmDiscard}
             width={width}
             destroyOnHidden
@@ -1668,6 +1678,9 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             <div className="agent-studio">
                 {duplicating && <Alert type="info" showIcon message={copy('copyHint', { name: original?.name, id: agentId })} />}
                 <Steps className="agent-studio-steps" current={currentStep} items={stepItems} size="small" />
+                <div className="agent-studio-current-step" role="status">
+                    {currentStep + 1} / {stepItems.length} · {stepItems[currentStep].title}
+                </div>
                 {content}
             </div>
         </Modal>

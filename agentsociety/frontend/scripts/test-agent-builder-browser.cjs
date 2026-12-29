@@ -97,6 +97,18 @@ test('Batch import accepts only a preview of the current text, format and file',
   await page.getByText('CSV', { exact: true }).click()
   assert(await apply.isDisabled())
   const upload = page.locator('input[type=file][accept=".csv,.json"]')
+  await upload.setInputFiles({ name: 'draft.csv', mimeType: 'text/csv', buffer: Buffer.from('Edited') })
+  await page.waitForSelector('.ant-upload-list-item-actions button')
+  await button('Preview').click()
+  await page.getByText(/2 · Edited/).waitFor()
+  await page.setViewportSize({ width: 320, height: 568 })
+  const previewTable = page.getByRole('dialog').getByRole('table')
+  await previewTable.getByRole('columnheader', { name: 'Preview' }).waitFor()
+  const target = await previewTable.getByText(/2 · Edited/).boundingBox()
+  assert(target.x >= 0 && target.x + target.width <= 320)
+  await page.locator('.ant-upload-list-item-actions button').click()
+  assert(await apply.isDisabled())
+  assert.equal(await page.getByLabel('CSV or JSON content to import').inputValue(), 'Edited')
   await page.evaluate(() => {
     const read = File.prototype.text
     File.prototype.text = function () {

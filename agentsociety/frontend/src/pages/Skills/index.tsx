@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-    Button, message, Modal, Space, Switch, Tag, Popconfirm,
+    Button, Grid, message, Modal, Space, Switch, Tag, Popconfirm,
     Form, Input, Upload, Typography, Select, Flex, Table, Checkbox, Popover, type TableColumnsType,
 } from "antd";
 import { useTranslation } from "react-i18next";
@@ -32,6 +32,7 @@ interface SkillItem {
 
 const SkillsPage = () => {
     const { t } = useTranslation();
+    const compact = Grid.useBreakpoint().xs;
     const [skills, setSkills] = useState<SkillItem[]>([]);
     const [loading, setLoading] = useState(false);
     const [createOpen, setCreateOpen] = useState(false);
@@ -242,12 +243,15 @@ const SkillsPage = () => {
         {
             title: t("skill.columns.name"),
             dataIndex: "name",
-            width: 194,
-            ellipsis: true,
+            width: compact ? 106 : 194,
+            ellipsis: !compact,
             render: (_, record) => (
-                <Button type="link" size="small" style={{ paddingInline: 0, maxWidth: "100%" }}
+                <Button type="link" size="small" style={{ paddingInline: 0, maxWidth: "100%", height: "auto" }}
                     onClick={() => handleView(record.name)}>
-                    <Text strong ellipsis title={record.name}>{record.name}</Text>
+                    <Text strong ellipsis={!compact} title={record.name}
+                        style={compact ? { whiteSpace: "normal", overflowWrap: "anywhere", textAlign: "start" } : undefined}>
+                        {record.name}
+                    </Text>
                 </Button>
             ),
         },
@@ -318,7 +322,7 @@ const SkillsPage = () => {
         {
             title: t("skill.columns.enabled"),
             dataIndex: "enabled",
-            width: 90,
+            width: compact ? 60 : 90,
             render: (_, record) => (
                 <Switch
                     aria-label={`${record.name} ${t("skill.columns.enabled")}`}
@@ -330,18 +334,20 @@ const SkillsPage = () => {
         },
         {
             title: t("skill.columns.actions"),
-            width: 242,
+            width: compact ? 116 : 242,
             render: (_, record) => (
                 <Space size={4} wrap>
-                    <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => handleView(record.name)}>
+                    <Button type="link" size="small" icon={<EyeOutlined />}
+                        aria-label={`${t("skill.actions.view")} ${record.name}`} onClick={() => handleView(record.name)}>
                         {t("skill.actions.view")}
                     </Button>
-                    <Button type="link" size="small" icon={<ReloadOutlined />} onClick={() => handleReload(record.name)}>
+                    <Button type="link" size="small" icon={<ReloadOutlined />}
+                        aria-label={`${t("skill.actions.reload")} ${record.name}`} onClick={() => handleReload(record.name)}>
                         {t("skill.actions.reload")}
                     </Button>
                     {record.source === "custom" && (
                         <Popconfirm
-                            title={t("skill.messages.removeConfirm")}
+                            title={t("skill.messages.removeConfirm", { name: record.name })}
                             onConfirm={() => handleRemove(record.name)}
                         >
                             <Button type="text" size="small" danger icon={<DeleteOutlined />}
@@ -354,7 +360,8 @@ const SkillsPage = () => {
     ];
 
     type Layout = { index: number; hidden?: boolean; fixed?: "left" | "right" };
-    const defaults = () => columns.map((_, index) => ({ index }));
+    // Keep the target visible when scrolling to the switches and destructive actions.
+    const defaults = (): Layout[] => columns.map((_, index) => index === 0 ? { index, fixed: "left" } : { index });
     const [layout, setLayout] = useState<Layout[]>(defaults);
     const [size, setSize] = useState<"small" | "middle" | "large">("middle");
     const [query, setQuery] = useState("");

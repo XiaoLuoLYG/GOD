@@ -5,7 +5,7 @@ const test = require('node:test')
 require('./test-agent-builder-browser.cjs')
 const { chromium } = require('playwright-core')
 
-test('Setup updates the document language and title when switching languages', { timeout: 25000 }, async t => {
+async function smallScreen(t, locale) {
   const { preview } = await import('vite')
   const server = await preview({
     root: join(__dirname, '..'), configFile: false, preview: { host: '127.0.0.1', port: 0 },
@@ -13,14 +13,42 @@ test('Setup updates the document language and title when switching languages', {
   t.after(() => server.close())
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
   t.after(() => browser.close())
-  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 320, height: 568 } })
+  const page = await browser.newPage({ locale, viewport: { width: 320, height: 568 } })
   page.setDefaultTimeout(8000)
+  return { page, root: server.resolvedUrls.local[0] }
+}
+
+test('Setup updates the document language and title when switching languages', { timeout: 25000 }, async t => {
+  const { page, root } = await smallScreen(t, 'zh-CN')
   await page.route('**/api/**', route => route.fulfill({ json: { setup_mode: true, model_config: {} } }))
-  await page.goto(server.resolvedUrls.local[0] + 'setup')
+  await page.goto(root + 'setup')
   await page.waitForFunction(() => document.documentElement.lang === 'zh-CN' && document.title === 'GOD 实验初始化')
   await page.getByRole('button', { name: '切换到英文' }).click()
   await page.waitForFunction(() => document.documentElement.lang === 'en' && document.title === 'GOD Experiment Setup')
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+})
+
+test('Mobile skill actions keep the target name in view and identify it before removal', { timeout: 25000 }, async t => {
+  const { page, root } = await smallScreen(t, 'en-US')
+  const name = 'reading.club.notice'
+  const writes = []
+  await page.route('**/api/**', route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().method())
+    return route.fulfill({ json: { success: true, skills: [{ name, source: 'custom', enabled: true }] } })
+  })
+  await page.goto(root + 'skills')
+  const label = page.getByRole('button', { name, exact: true })
+  const remove = page.getByRole('button', { name: 'Remove ' + name })
+  await label.waitFor()
+  await page.locator('.ant-table-content').evaluate(el => { el.scrollLeft = el.scrollWidth })
+  const toggle = page.getByRole('switch', { name: name + ' Status' })
+  await toggle.click({ trial: true })
+  await remove.click()
+  await page.getByText('Remove the custom skill “' + name + '”?', { exact: false }).waitFor()
+  const box = await label.boundingBox()
+  assert(box.x >= 0 && box.x + box.width <= (await remove.boundingBox()).x)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.deepEqual(writes, [])
 })
 
 test('Batch append syncs saved residents and retries without another import or save', { timeout: 30000 }, async t => {

@@ -98,7 +98,7 @@ export default {
         disableSuccess: 'Disabled',
         reloadSuccess: 'Reloaded',
         removeSuccess: 'Removed',
-        removeConfirm: 'Are you sure you want to remove this custom skill? This cannot be undone.',
+        removeConfirm: 'Remove the custom skill “{{name}}”? This cannot be undone.',
         createSuccess: 'Created successfully',
         uploadSuccess: 'Uploaded successfully',
         scanSuccess: 'Scan completed',

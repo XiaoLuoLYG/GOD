@@ -440,6 +440,8 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     const [agentInitialValues, setAgentInitialValues] = useState<AgentFormValues | null>(null);
     const [importModalOpen, setImportModalOpen] = useState(false);
     const [importFormat, setImportFormat] = useState<'auto' | 'csv' | 'json'>('auto');
+    const importContentId = React.useId();
+    const importInput = React.useRef<React.ComponentRef<typeof Input.TextArea>>(null);
     const [importContent, setImportContent] = useState('');
     const [importMode, setImportMode] = useState<'append' | 'replace'>('append');
     const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
@@ -1053,7 +1055,8 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
         },
         {
             title: t('agentBuilder.columns.actions'),
-            width: 110,
+            width: 96,
+            fixed: 'right',
             render: (_, record) => (
                 <Space size="small">
                     <Tooltip title={t('agentBuilder.actions.edit')}>
@@ -1067,21 +1070,39 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
         },
     ];
 
+    const rowStatus = (row: ImportPreviewRow) => row.valid
+        ? <Tag color="green">{t('agentBuilder.status.valid')}</Tag>
+        : <Tag color="red">{t('agentBuilder.status.invalid')}</Tag>;
+    const rowDescription = (row: ImportPreviewRow) => row.agent
+        ? `${row.agent.agent_id} · ${getAgentName(row.agent)} · ${row.agent.agent_type}`
+        : '-';
     const previewColumns: ColumnsType<ImportPreviewRow> = [
-        { title: t('agentBuilder.columns.row'), dataIndex: 'row_index', width: 80 },
+        {
+            title: t('agentBuilder.actions.preview'),
+            responsive: ['xs'],
+            render: (_, row) => (
+                <>
+                    <div>{t('agentBuilder.columns.row')} {row.row_index} · {rowStatus(row)}</div>
+                    {row.agent && <div>{rowDescription(row)}</div>}
+                    {row.errors.length > 0 && <div>{t('agentBuilder.columns.errors')} · {row.errors.join('; ')}</div>}
+                </>
+            ),
+        },
+        { title: t('agentBuilder.columns.row'), dataIndex: 'row_index', width: 80, responsive: ['sm'] },
         {
             title: t('agentBuilder.columns.status'),
+            responsive: ['sm'],
             width: 110,
-            render: (_, row) => row.valid
-                ? <Tag color="green">{t('agentBuilder.status.valid')}</Tag>
-                : <Tag color="red">{t('agentBuilder.status.invalid')}</Tag>,
+            render: (_, row) => rowStatus(row),
         },
         {
             title: t('agentBuilder.columns.agent'),
-            render: (_, row) => row.agent ? `${row.agent.agent_id} · ${getAgentName(row.agent)} · ${row.agent.agent_type}` : '-',
+            responsive: ['sm'],
+            render: (_, row) => rowDescription(row),
         },
         {
             title: t('agentBuilder.columns.errors'),
+            responsive: ['sm'],
             render: (_, row) => row.errors.length ? row.errors.join('; ') : '-',
         },
     ];
@@ -1122,6 +1143,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={24} lg={12}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.workspace')}
+                                aria-label={t('agentBuilder.fields.workspace')}
                                 readOnly={embedded || saving || loading}
                                 value={workspacePath}
                                 onChange={(event) => setWorkspacePath(event.target.value)}
@@ -1131,6 +1153,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={12} lg={6}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.hypothesis')}
+                                aria-label={t('agentBuilder.fields.hypothesis')}
                                 readOnly={embedded || saving || loading}
                                 value={hypothesisId}
                                 onChange={(event) => setHypothesisId(event.target.value)}
@@ -1139,6 +1162,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={12} lg={6}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.experiment')}
+                                aria-label={t('agentBuilder.fields.experiment')}
                                 readOnly={embedded || saving || loading}
                                 value={experimentId}
                                 onChange={(event) => setExperimentId(event.target.value)}
@@ -1220,6 +1244,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
 
             <Modal
                 title={t('agentBuilder.import.title')}
+                className="agent-studio-dialog"
                 open={importModalOpen}
                 closable={!saving}
                 keyboard={!saving}
@@ -1232,7 +1257,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         {dirty ? t('agentBuilder.actions.addToDraft') : t('agentBuilder.actions.applyValidRows')}
                     </Button>,
                 ]}
-                width="82vw"
+                width="min(1120px, 94vw)"
                 destroyOnHidden
             >
                 <Space direction="vertical" style={{ width: '100%' }} size={12}>
@@ -1242,8 +1267,8 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         message={t('agentBuilder.import.help')}
                     />
                     {dirty && <Alert type="warning" showIcon message={t('agentBuilder.messages.draftImport')} />}
-                    <Row gutter={12}>
-                        <Col span={12}>
+                    <Row gutter={[0, 8]}>
+                        <Col xs={24} md={12} role="radiogroup" aria-label={t('agentBuilder.import.format')}>
                             <Radio.Group value={importFormat} disabled={saving} onChange={(event) => {
                                 invalidateImportPreview();
                                 setImportFormat(event.target.value);
@@ -1253,7 +1278,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                                 <Radio.Button value="json">JSON</Radio.Button>
                             </Radio.Group>
                         </Col>
-                        <Col span={12} style={{ textAlign: 'right' }}>
+                        <Col xs={24} md={12} role="radiogroup" aria-label={t('agentBuilder.import.mode')}>
                             <Radio.Group value={importMode} disabled={saving} onChange={(event) => setImportMode(event.target.value)}>
                                 <Radio.Button value="append">{t('agentBuilder.import.append')}</Radio.Button>
                                 <Radio.Button value="replace" disabled={dirty}>{t('agentBuilder.import.replace')}</Radio.Button>
@@ -1268,11 +1293,18 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         }}
                         maxCount={1}
                         accept=".csv,.json"
+                        onRemove={() => {
+                            invalidateImportPreview();
+                            importInput.current?.focus({ preventScroll: true });
+                        }}
                     >
                         <p className="ant-upload-drag-icon"><UploadOutlined /></p>
                         <p className="ant-upload-text">{t('agentBuilder.import.dropText')}</p>
                     </Upload.Dragger>
+                    <label htmlFor={importContentId}>{t('agentBuilder.import.content')}</label>
                     <Input.TextArea
+                        id={importContentId}
+                        ref={importInput}
                         rows={10}
                         readOnly={saving}
                         value={importContent}
@@ -1290,9 +1322,10 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                             columns={previewColumns}
                             dataSource={importPreview.rows}
                             pagination={{ pageSize: 8 }}
-                            scroll={{ x: 720 }}
+                            tableLayout="fixed"
+                            className="agent-import-preview"
                             title={() => (
-                                <Space>
+                                <Space wrap>
                                     <Tag color="green">{t('agentBuilder.import.validCount', { count: importPreview.valid_count })}</Tag>
                                     <Tag color={importPreview.invalid_count ? 'red' : 'default'}>
                                         {t('agentBuilder.import.invalidCount', { count: importPreview.invalid_count })}

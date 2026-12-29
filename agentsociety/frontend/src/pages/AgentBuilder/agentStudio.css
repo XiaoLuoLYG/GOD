@@ -280,6 +280,7 @@
 
 .agent-studio-review {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
 }
 
@@ -314,6 +315,12 @@
     gap: 6px;
 }
 
+.agent-studio-review-summary .ant-space-item,
+.agent-studio-review-summary .ant-space {
+    max-width: 100%;
+}
+
+.agent-studio-review-summary .ant-tag,
 .agent-studio-preview-copy .ant-tag {
     max-width: 100%;
     margin-inline-end: 0;
@@ -422,7 +429,7 @@
     .agent-studio-field-row.compact,
     .agent-studio-field-row.image-config,
     .agent-studio-preview-row {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
         display: grid;
     }
 
@@ -457,7 +464,46 @@
     }
 }
 
+.agent-import-preview .ant-table-cell {
+    overflow-wrap: anywhere;
+}
+
+.agent-studio-current-step {
+    display: none;
+}
+
+@media (max-width: 560px) {
+    .agent-studio-dialog .ant-modal-footer {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .agent-studio-dialog .ant-modal-footer .ant-btn {
+        height: auto;
+        min-height: 36px;
+        margin-inline-start: 0;
+        padding: 6px;
+        white-space: normal;
+    }
+
+    .agent-studio-dialog .ant-modal-footer .ant-btn:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+}
+
 @container (max-width: 700px) {
+    .agent-studio .agent-studio-steps {
+        display: none;
+    }
+
+    .agent-studio-current-step {
+        display: block;
+        margin-bottom: 16px;
+        font-weight: 600;
+        color: var(--god-ink-soft);
+    }
+
     .agent-studio-field-row,
     .agent-studio-field-row.compact,
     .agent-studio-field-row.image-config,
@@ -709,6 +755,23 @@
         padding: 16px;
     }
 
+    .agent-studio-shell-card > .ant-card-head .ant-card-head-wrapper {
+        flex-wrap: wrap;
+        gap: 8px 16px;
+    }
+
+    .agent-studio-shell-card > .ant-card-head .ant-card-head-title {
+        flex: 1 0 auto;
+        max-width: 100%;
+        white-space: normal;
+    }
+
+    .agent-studio-shell-card > .ant-card-head .ant-card-extra {
+        max-width: 100%;
+        margin-inline-start: 0;
+    }
+
+    .agent-studio-shell-card > .ant-card-head,
     .agent-studio-empty-state > .ant-card-head {
         min-height: auto;
         padding: 14px 18px;

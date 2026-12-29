@@ -51,6 +51,9 @@ export default {
         invalid: '无效',
     },
     import: {
+        format: '文件格式',
+        mode: '导入方式',
+        content: '待导入的 CSV 或 JSON 内容',
         title: '批量导入智能体',
         help: 'CSV 需要包含 agent_id、agent_type、name。可选列包括 profile.*、kwargs.*、profile_json、kwargs_json。',
         auto: '自动',
