@@ -35,7 +35,7 @@ PREVIEW_SIZE = (896, 640)
 Tile = tuple[int, int]
 IMAGE_MODEL_DEFAULTS = {
     "IMAGE_GEN_API_BASE": "https://api.openai.com/v1",
-    "IMAGE_GEN_MODEL_NAME": "gpt-image-1.5",
+    "IMAGE_GEN_MODEL_NAME": "gpt-image-2.6-flare",
     "IMAGE_GEN_PROVIDER": "openai",
 }
 DEFAULT_STYLE_REFERENCE_CANDIDATES = (

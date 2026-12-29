@@ -16,6 +16,8 @@ export default {
         failureTitle: 'Map generation failed',
     },
     imageConfig: {
+        retired: 'OpenAI retired {{model}}.',
+        useModel: 'Use {{model}}',
         title: 'Image model config',
         checking: 'Checking',
         configured: 'Configured {{value}}',
