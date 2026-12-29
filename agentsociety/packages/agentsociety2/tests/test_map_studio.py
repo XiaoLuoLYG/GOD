@@ -343,6 +343,34 @@ def test_map_studio_reports_local_placeholder_without_image_key(monkeypatch, tmp
     assert any("local placeholder" in warning for warning in created.warnings)
 
 
+@pytest.mark.parametrize("download", [False, True])
+def test_map_image_errors_redact_provider_keys(monkeypatch, tmp_path, download):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    _configure_tmp_god(monkeypatch, tmp_path)
+    key = "fixture-provider-secret"
+
+    async def run():
+        async def respond(request):
+            if download and request.method == "POST":
+                return web.json_response({"data": [{"url": str(server.make_url("/asset.png"))}]})
+            return web.Response(status=403, text=f"Access denied for {key} ({key[:8]}...)")
+
+        app = web.Application()
+        app.router.add_post("/v1/images/generations", respond)
+        app.router.add_get("/asset.png", respond)
+        async with TestServer(app) as server:
+            config = {"IMAGE_GEN_API_BASE": str(server.make_url("/v1")), "IMAGE_GEN_API_KEY": key}
+            with pytest.raises(HTTPException) as exc:
+                await map_generation.generate_map_image(prompt="Town square", image_config=config)
+            assert exc.value.status_code == 502
+            assert "Access denied" in exc.value.detail
+            assert key[:8] not in exc.value.detail
+
+    anyio.run(run)
+
+
 def test_map_studio_reports_image_model_failure_without_placeholder_draft(monkeypatch, tmp_path):
     _configure_tmp_god(monkeypatch, tmp_path)
     _write_default_map_root(tmp_path)
@@ -404,6 +432,35 @@ def test_map_studio_saves_image_config_from_create_after_success(monkeypatch, tm
     env_text = (tmp_path / ".env").read_text(encoding="utf-8")
     assert "IMAGE_GEN_API_KEY=test-map-image-key" in env_text
     assert "IMAGE_GEN_MODEL_NAME=gpt-image-1.5" in env_text
+
+
+def test_map_generation_respects_an_explicitly_cleared_image_key(monkeypatch, tmp_path):
+    _configure_tmp_god(monkeypatch, tmp_path)
+    monkeypatch.setenv("IMAGE_GEN_API_KEY", "environment-fixture")
+    (tmp_path / ".env").write_text("IMAGE_GEN_API_KEY=\n", encoding="utf-8")
+    config = map_studio._image_env()
+    assert map_generation._image_config_value(config, "IMAGE_GEN_API_KEY") == ""
+
+
+def test_changing_image_service_requires_its_own_key(monkeypatch, tmp_path):
+    _configure_tmp_god(monkeypatch, tmp_path)
+    _write_default_map_root(tmp_path)
+    env_file = tmp_path / ".env"
+    saved = "IMAGE_GEN_API_BASE=https://images.example/v1\nIMAGE_GEN_API_KEY=fixture-key\n"
+    env_file.write_text(saved, encoding="utf-8")
+    changed = {"image_api_base": "https://other.example/v1", "image_api_key": " "}
+    for resolve in (god_setup._resolve_image_config, map_studio._image_env):
+        with pytest.raises(HTTPException) as exc:
+            resolve(changed)
+        assert exc.value.status_code == 400
+        same = resolve({"image_api_base": "https://images.example:443/alternate"})
+        assert same["IMAGE_GEN_API_KEY"] == "fixture-key"
+        assert resolve({**changed, "image_api_key": "new-key"})["IMAGE_GEN_API_KEY"] == "new-key"
+
+    with pytest.raises(HTTPException) as exc:
+        anyio.run(map_studio.save_image_config, map_studio.MapImageConfigRequest(image_config=changed))
+    assert exc.value.status_code == 400
+    assert env_file.read_text(encoding="utf-8") == saved
 
 
 def test_map_studio_saves_image_config_endpoint_redacts_status(monkeypatch, tmp_path):
@@ -632,3 +689,38 @@ def test_map_studio_recomputes_roads_while_preserving_manual_collision_overrides
         regenerated_anchors[regenerated.locations[1].id],
         regenerated_walkable,
     )
+
+
+@pytest.mark.parametrize("failure", ["fsync", "replace"])
+def test_image_settings_write_can_be_retried_after_disk_error(monkeypatch, tmp_path, failure):
+    _configure_tmp_god(monkeypatch, tmp_path)
+    path = tmp_path / ".env"
+    original = b"# keep this comment\nGOD_LLM_MODEL=local\nIMAGE_GEN_API_KEY=old\n"
+    path.write_bytes(original)
+    mode = path.stat().st_mode
+    submitted = {"IMAGE_GEN_API_BASE": "https://other.example/v1", "IMAGE_GEN_API_KEY": "new"}
+
+    def fail(*args):
+        assert path.read_bytes() == original
+        raise OSError("simulated write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(f"os.{failure}", fail)
+        with pytest.raises(HTTPException) as exc:
+            god_setup._write_image_env_values(submitted)
+    assert exc.value.status_code == 500
+    assert path.read_bytes() == original
+    assert not list(tmp_path.glob("*.tmp"))
+    god_setup._write_image_env_values(submitted)
+    assert path.stat().st_mode == mode
+    assert path.read_text().startswith("# keep this comment\nGOD_LLM_MODEL=local\n")
+    assert map_studio._image_env({})["IMAGE_GEN_API_KEY"] == "new"
+
+
+def test_repeated_env_keys_cannot_restore_a_previous_service_key(monkeypatch, tmp_path):
+    _configure_tmp_god(monkeypatch, tmp_path)
+    path = tmp_path / ".env"
+    path.write_text("IMAGE_GEN_API_BASE=https://old.example\nIMAGE_GEN_API_KEY=one\nIMAGE_GEN_API_KEY=two\n")
+    god_setup._write_image_env_values({"IMAGE_GEN_API_BASE": "https://new.example", "IMAGE_GEN_API_KEY": "new"})
+    for resolve in (map_studio._image_env, god_setup._resolve_image_config):
+        assert resolve({})["IMAGE_GEN_API_KEY"] == "new"
