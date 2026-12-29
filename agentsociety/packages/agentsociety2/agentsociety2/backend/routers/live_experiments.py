@@ -1406,6 +1406,19 @@ class LiveExperimentManager:
     ) -> tuple[str, str, str]:
         return (str(Path(workspace_path).resolve()), hypothesis_id, experiment_id)
 
+    def uses_experiment(self, path: Path) -> bool:
+        """A waiting session still owns its replay, as does a session finishing shutdown."""
+        target = path.resolve()
+        return any(
+            session.experiment_path.resolve() == target
+            and (
+                session.status not in ("failed", "stopped")
+                or session.society is not None
+                or session.replay_writer is not None
+            )
+            for session in self._sessions.values()
+        )
+
     async def get_or_create(
         self,
         *,

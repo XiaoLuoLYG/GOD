@@ -71,7 +71,11 @@ def preview_experiment_pack(package_path: Path) -> ExperimentPackPreview:
     context = _load_context(package_path)
     map_id = _map_id_from_init_or_context(init_config, context)
     hypothesis_id = _infer_hypothesis_id(package_path)
-    experiment_id = package_path.name.removeprefix("experiment_") if package_path.name.startswith("experiment_") else "1"
+    experiment_id = (
+        package_path.name.removeprefix("experiment_")
+        if package_path.name.startswith("experiment_")
+        else package_archives.sanitize_id(str(context.get("experiment_id") or "1"), "1")
+    )
     display_name = str(context.get("title") or hypothesis_id)
     return ExperimentPackPreview(
         hypothesis_id=hypothesis_id,
@@ -98,6 +102,16 @@ def export_experiment_pack(
         if not include_legacy_run_artifacts:
             _remove_runtime_state(staging)
         _sanitize_experiment_pack_files(staging, map_override=launch_map_id(experiment_path))
+        # The flat archive loses its hypothesis and experiment directory names.
+        # Record them in the staging copy without rewriting the source experiment.
+        if experiment_path.name.startswith("experiment_"):
+            context = _load_context(staging)
+            context["experiment_id"] = experiment_path.name.removeprefix("experiment_")
+            if experiment_path.parent.name.startswith("hypothesis_"):
+                context["hypothesis_id"] = _infer_hypothesis_id(experiment_path)
+            (staging / "init" / "experiment_context.json").write_text(
+                json.dumps(context, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+            )
         if agentsociety_root is not None:
             _stage_dependencies(staging, agentsociety_root=agentsociety_root)
         return package_archives.zip_directory(staging, zip_path)
@@ -111,6 +125,7 @@ def import_experiment_pack_zip(
     requested_hypothesis_id: str | None = None,
     requested_experiment_id: str | None = None,
     overwrite: bool = False,
+    guard: package_archives.InstallGuard | None = None,
 ) -> ExperimentPackPreview:
     with tempfile.TemporaryDirectory(prefix="god-experiment-import-") as temp:
         extracted = package_archives.safe_extract_zip(zip_path, Path(temp))
@@ -125,7 +140,7 @@ def import_experiment_pack_zip(
         experiment_id = package_archives.sanitize_id(requested_experiment_id or preview.experiment_id, "1")
         target = workspace_root / f"hypothesis_{hypothesis_id}" / f"experiment_{experiment_id}"
         with package_archives.staged_install(
-            target, overwrite=overwrite, conflict=f"ExperimentPack already exists: {hypothesis_id}/{experiment_id}",
+            target, overwrite=overwrite, guard=guard, conflict=f"ExperimentPack already exists: {hypothesis_id}/{experiment_id}",
         ) as incoming:
             _copy_experiment_without_run(package_path, incoming)
             installed = preview_experiment_pack(incoming)

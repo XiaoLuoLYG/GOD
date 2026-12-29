@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from hashlib import blake2b
@@ -48,17 +48,30 @@ def destination_stamp(path: Path) -> bytes | None:
     return digest.digest()
 
 
+InstallGuard = Callable[[Path, bytes | None], None]
+
+
 @contextmanager
-def staged_install(target: Path, *, overwrite: bool, conflict: str) -> Iterator[Path]:
+def staged_install(
+    target: Path,
+    *,
+    overwrite: bool,
+    conflict: str,
+    guard: InstallGuard | None = None,
+) -> Iterator[Path]:
     """Prepare a package on the destination filesystem before replacing an existing directory."""
     def identity() -> bytes | None:
         try:
             current = target.lstat()
         except FileNotFoundError:
-            return None
-        if not overwrite or not stat.S_ISDIR(current.st_mode):
-            raise FileExistsError(conflict)
-        return destination_stamp(target)
+            stamp = None
+        else:
+            if not overwrite or not stat.S_ISDIR(current.st_mode):
+                raise FileExistsError(conflict)
+            stamp = destination_stamp(target)
+        if guard is not None:
+            guard(target, stamp)
+        return stamp
 
     original = identity()
     target.parent.mkdir(parents=True, exist_ok=True)

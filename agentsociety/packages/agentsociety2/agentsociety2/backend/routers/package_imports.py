@@ -8,7 +8,7 @@ import tempfile
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from agentsociety2.backend.routers import god_setup
+from agentsociety2.backend.routers import god_setup, live_experiments
 from agentsociety2.backend.services import package_imports
 
 
@@ -64,6 +64,7 @@ async def install_package(request: InstallPackageRequest) -> dict:
             agentsociety_root=_agentsociety_root(),
             workspace_root=_workspace_root(),
             requested_id=request.requested_id,
+            experiment_in_use=live_experiments.manager.uses_experiment,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
