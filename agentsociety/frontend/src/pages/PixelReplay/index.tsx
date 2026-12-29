@@ -50,8 +50,11 @@ import {
     type LocalizedFields,
 } from '../../utils/runtimeLocalization';
 import {
+    AGENT_NAME_LABEL_HEIGHT,
+    AGENT_NAME_LABEL_WIDTH,
     displayStoredReplayText,
     getMapZoomBounds,
+    placeAgentLabels,
     shouldShowInitialReplayLoader,
     retryReplayRead,
     snapAxisToDevicePixels,
@@ -75,7 +78,6 @@ const INITIAL_REPLAY_READY_TIMEOUT_MS = 60_000;
 const INITIAL_REPLAY_RETRY_INTERVAL_MS = 1500;
 const LEGACY_PATH_SEGMENT_TILE_COUNT = 8;
 const PHASER_TEXT_FONT_FAMILY = 'Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
-const AGENT_NAME_LABEL_HEIGHT = 17;
 const SPEECH_BUBBLE_LABEL_GAP = 6;
 const AGENT_OVERLAP_SINGLE_RING_LIMIT = 8;
 const AGENT_OVERLAP_FIRST_RING_CAPACITY = 6;
@@ -1840,6 +1842,13 @@ function PixelTownCanvas({
     const [speechHoverAgentId, setSpeechHoverAgentId] = useState<number | undefined>();
     const [agentScreenPositions, setAgentScreenPositions] = useState<Record<number, AgentScreenPosition>>({});
     const [canvasSize, setCanvasSize] = useState<CanvasSize>({ width: 0, height: 0 });
+    const nameLabels = useMemo(() => {
+        const anchors = (frame?.agents ?? []).flatMap(agent => {
+            const point = agentScreenPositions[agent.id] ?? getFitScreenPosition(agent, map, canvasSize);
+            return point ? [{ id: agent.id, ...point }] : [];
+        });
+        return placeAgentLabels(anchors, canvasSize.width, canvasSize.height);
+    }, [agentScreenPositions, canvasSize, frame, map]);
     const hoveredAgent = frame?.agents.find((agent) => agent.id === hoverState?.agentId);
     const hoveredAgentSpeechItems = hoveredAgent ? getAgentSpeechItems(hoveredAgent) : [];
     const speechHoverAgent = frame?.agents.find((agent) => agent.id === speechHoverAgentId);
@@ -2311,7 +2320,7 @@ function PixelTownCanvas({
             </div>
             {commandComposer}
             {frame?.agents.map((agent) => {
-                const position = agentScreenPositions[agent.id] ?? getFitScreenPosition(agent, map, canvasSize);
+                const position = nameLabels.get(agent.id);
                 if (!position) {
                     return null;
                 }
@@ -2320,8 +2329,10 @@ function PixelTownCanvas({
                         className="pixel-agent-name-label"
                         key={`label-${agent.id}`}
                         style={{
-                            left: Math.round(position.labelX),
-                            top: Math.round(position.labelY),
+                            left: position.x,
+                            top: position.y,
+                            maxWidth: AGENT_NAME_LABEL_WIDTH,
+                            height: AGENT_NAME_LABEL_HEIGHT,
                         }}
                     >
                         {agent.name}
