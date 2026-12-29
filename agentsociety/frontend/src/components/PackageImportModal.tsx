@@ -48,6 +48,7 @@ const PackageImportModal: React.FC<PackageImportModalProps> = ({
   const [busy, setBusy] = useState<'preview' | 'install' | null>(null);
   const [previewError, setPreviewError] = useState('');
   const selection = useRef(0);
+  const chooser = useRef<HTMLDivElement>(null);
   const installing = busy === 'install';
 
   useEffect(() => () => {
@@ -68,6 +69,12 @@ const PackageImportModal: React.FC<PackageImportModalProps> = ({
     reset();
   };
 
+  const returnToChooser = () => {
+    // The overwrite radio or remove button may own focus when its preview disappears.
+    chooser.current?.focus({ preventScroll: true });
+    clearSelection();
+  };
+
   const close = () => {
     if (installing) return;
     clearSelection();
@@ -76,7 +83,7 @@ const PackageImportModal: React.FC<PackageImportModalProps> = ({
 
   const uploadFile = async (file: File) => {
     // A new file invalidates the old install token even if reading the new file fails.
-    clearSelection();
+    returnToChooser();
     const request = selection.current;
     setBusy('preview');
     try {
@@ -163,19 +170,21 @@ const PackageImportModal: React.FC<PackageImportModalProps> = ({
       ]}
     >
       <Space direction="vertical" size={12} style={{ width: '100%' }}>
-        <Upload.Dragger
-          beforeUpload={(file) => {
-            void uploadFile(file);
-            return false;
-          }}
-          onRemove={clearSelection}
-          maxCount={1}
-          accept=".zip"
-          disabled={installing}
-        >
-          <p className="ant-upload-drag-icon"><InboxOutlined /></p>
-          <p className="ant-upload-text">{t('packageImport.dropZip')}</p>
-        </Upload.Dragger>
+        <div ref={chooser} tabIndex={-1} role="group" aria-label={t('packageImport.dropZip')}>
+          <Upload.Dragger
+            beforeUpload={(file) => {
+              void uploadFile(file);
+              return false;
+            }}
+            onRemove={returnToChooser}
+            maxCount={1}
+            accept=".zip"
+            disabled={installing}
+          >
+            <p className="ant-upload-drag-icon"><InboxOutlined /></p>
+            <p className="ant-upload-text">{t('packageImport.dropZip')}</p>
+          </Upload.Dragger>
+        </div>
         {busy === 'preview' && <div role="status">{t('packageImport.reading')}</div>}
         {previewError && (
           <Alert type="error" showIcon message={t('packageImport.previewFailed')} description={previewError} />
