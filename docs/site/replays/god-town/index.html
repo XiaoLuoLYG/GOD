@@ -32,10 +32,10 @@
       <section class="replay-shell">
         <div class="replay-stage">
           <div class="map-toolbar">
-            <strong data-map-title data-i18n="map">Map</strong>
+            <strong id="map-title" data-map-title data-i18n="map">Map</strong>
             <span class="status-pill" data-replay-status data-i18n="loading">Loading</span>
           </div>
-          <div class="map-wrap">
+          <div class="map-wrap" tabindex="0" role="region" aria-labelledby="map-title">
             <canvas data-map-canvas width="1200" height="800"></canvas>
           </div>
           <div class="timeline-controls">
@@ -50,12 +50,12 @@
             <h2 data-i18n="downloads">Downloads</h2>
             <div class="download-list" data-download-list></div>
           </div>
-          <div class="panel-section">
-            <h2 data-i18n="agents">Agents</h2>
+          <div class="panel-section" tabindex="0" role="region" aria-labelledby="agents-title">
+            <h2 id="agents-title" data-i18n="agents">Agents</h2>
             <div class="agent-list" data-agent-list></div>
           </div>
-          <div class="panel-section">
-            <h2 data-i18n="operatorTrace">Operator Trace</h2>
+          <div class="panel-section" tabindex="0" role="region" aria-labelledby="operatorTrace-title">
+            <h2 id="operatorTrace-title" data-i18n="operatorTrace">Operator Trace</h2>
             <div class="command-list" data-command-list></div>
           </div>
         </aside>

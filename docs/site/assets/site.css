@@ -791,6 +791,11 @@ h3 {
   background-size: 24px 24px;
 }
 
+.replay-shell [tabindex="0"]:focus-visible {
+  outline: 3px solid #146878;
+  outline-offset: -3px;
+}
+
 .map-wrap canvas {
   display: block;
   width: 100%;
