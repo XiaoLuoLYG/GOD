@@ -12,11 +12,19 @@ import sqlite3
 from typing import Any, ClassVar
 
 from agentsociety2.env import EnvBase, tool
-from agentsociety2.storage import ColumnDef
+from agentsociety2.storage import ColumnDef, TableSchema
 import yaml
 
 
 Tile = tuple[int, int]
+
+# Keep only the latest unread overflow, outside public replay datasets.
+_RECENT_LIMIT = 5
+_INBOX = TableSchema(
+    name="pixel_town_social_inbox_checkpoint",
+    columns=[ColumnDef("id", "INTEGER"), ColumnDef("step", "INTEGER"), ColumnDef("overflow", "JSON")],
+    primary_key=["id"],
+)
 
 
 def _repo_root() -> Path:
@@ -865,6 +873,21 @@ supports direct/group messages between agents.
                     """,
                     (latest_step,),
                 ).fetchone()
+                overflow = {}
+                if conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (_INBOX.name,)
+                ).fetchone():
+                    checkpoint = conn.execute(
+                        "SELECT overflow FROM pixel_town_social_inbox_checkpoint WHERE id = 1 AND step = ?",
+                        (latest_step,),
+                    ).fetchone()
+                    if checkpoint:
+                        try:
+                            saved = json.loads(checkpoint[0])
+                        except (TypeError, ValueError):
+                            saved = {}
+                        if isinstance(saved, dict):
+                            overflow = saved
             finally:
                 conn.close()
 
@@ -938,7 +961,8 @@ supports direct/group messages between agents.
                     isinstance(message, dict) and isinstance(message.get("content"), str)
                     for message in recent
                 ):
-                    self._mailboxes[agent_id] = recent
+                    older = overflow.get(str(agent_id))
+                    self._mailboxes[agent_id] = older + recent if isinstance(older, list) else recent
                 elif last_message:
                     self._mailboxes[agent_id] = [self._build_message("restored", 0, last_message, group_id=1)]
                 else:
@@ -984,9 +1008,26 @@ supports direct/group messages between agents.
                 "tick_seconds": tick,
             }
             self._step_communications = []
+            overflow = {
+                str(agent_id): messages[:-_RECENT_LIMIT]
+                for agent_id, messages in self._mailboxes.items()
+                if len(messages) > _RECENT_LIMIT
+            }
 
-        await self._write_agent_state_batch(step=self._step_counter, t=t, records=records)
-        await self._write_env_state(step=self._step_counter, t=t, **env_record)
+        if self._replay_writer is not None:
+            step = self._step_counter
+            await self._replay_writer.register_table(_INBOX)
+            await self._write_env_state(
+                step=step,
+                t=t,
+                _related_rows={
+                    f"{self._state_table_prefix}_agent_state": [
+                        {"step": step, "t": t, **record} for record in records
+                    ],
+                    _INBOX.name: [{"id": 1, "step": step, "overflow": overflow}],
+                },
+                **env_record,
+            )
         self._step_counter += 1
 
     def _advance_movements(self, tick: int) -> None:
@@ -1372,7 +1413,7 @@ supports direct/group messages between agents.
             "emotion": self._emotions.get(agent_id, "平静"),
             "message_count": len(messages),
             "last_message": last_message,
-            "recent_messages": list(messages[-5:]),
+            "recent_messages": list(messages[-_RECENT_LIMIT:]),
             "nearby_agents": self._nearby_agents(agent_id),
             "current_phase": self._current_phase,
             "latest_event": self._latest_event,

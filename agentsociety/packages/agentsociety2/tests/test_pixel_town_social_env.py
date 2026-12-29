@@ -507,10 +507,8 @@ def test_chat_log_is_authoritative_even_when_mailbox_keeps_old_messages(tmp_path
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("last_tick", [None, 60, 1800], ids=["legacy", "default", "override"])
-def test_live_town_resume_preserves_clock_and_only_new_communications(
-    tmp_path: Path, last_tick: int | None
-) -> None:
+@pytest.fixture
+def live_town(tmp_path: Path):
     manifest = _write_map_package(tmp_path)
     start = datetime.fromisoformat("2026-05-31T08:20:00+08:00")
 
@@ -518,7 +516,7 @@ def test_live_town_resume_preserves_clock_and_only_new_communications(
         async def ask(self, *args, **kwargs):
             raise AssertionError("Resuming a town should not call a model")
 
-    async def open_session() -> tuple[LiveExperimentSession, PixelTownSocialEnv]:
+    async def open_session(*, guest=False) -> tuple[LiveExperimentSession, PixelTownSocialEnv]:
         session = LiveExperimentSession(
             workspace_path=tmp_path, hypothesis_id="demo", experiment_id="1", default_tick=60
         )
@@ -536,12 +534,25 @@ def test_live_town_resume_preserves_clock_and_only_new_communications(
                 {"event": "一起散步"},
             ],
         )
+        agents = [agent]
+        if guest:
+            await env.add_agent(3, "小卡", "park")
+            agents.append(ScriptedPixelTownAgent(id=3, profile={"name": "小卡"}, script=[{"event": "到达"}]))
         session.society = AgentSociety(
-            agents=[agent], env_router=OfflineRouter([env]), start_t=start, run_dir=session.run_dir
+            agents=agents, env_router=OfflineRouter([env]), start_t=start, run_dir=session.run_dir
         )
         await session.society.init()
         await session.init()
         return session, env
+
+    return start, open_session
+
+
+@pytest.mark.parametrize("last_tick", [None, 60, 1800], ids=["legacy", "default", "override"])
+def test_live_town_resume_preserves_clock_and_only_new_communications(
+    live_town, last_tick: int | None
+) -> None:
+    start, open_session = live_town
 
     async def scenario() -> None:
         session, env = await open_session()
@@ -585,6 +596,117 @@ def test_live_town_resume_preserves_clock_and_only_new_communications(
             ["只发一次"],
             ["收到"],
         ]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("completed", [0, 1])
+@pytest.mark.parametrize("failure", ["sqlite", "legacy"])
+def test_interrupted_town_frame_does_not_advance_clock_or_script(live_town, completed, failure):
+    from sqlalchemy.exc import IntegrityError
+
+    start, open_session = live_town
+
+    async def scenario():
+        session, env = await open_session()
+        db = session.run_dir / "sqlite.db"
+        try:
+            if completed:
+                await session.run_step(tick=60)
+            assert env._state_tables_registered
+            if failure == "sqlite":
+                with closing(sqlite3.connect(db)) as conn:
+                    conn.execute(
+                        "CREATE TRIGGER reject_frame BEFORE INSERT ON pixel_town_social_env_state "
+                        "BEGIN SELECT RAISE(ABORT, 'frame failed'); END"
+                    )
+                with pytest.raises(IntegrityError, match="frame failed"):
+                    await session.run_step(tick=1800)
+            else:
+                await session.run_step(tick=1800)
+        finally:
+            await session.stop()
+
+        with closing(sqlite3.connect(db)) as conn, conn:
+            if failure == "sqlite":
+                conn.execute("DROP TRIGGER reject_frame")
+                assert conn.execute(
+                    "SELECT COUNT(*) FROM pixel_town_social_agent_state"
+                ).fetchone()[0] == completed * 2
+            else:
+                # Older writers committed the residents first and could exit here.
+                conn.execute("DELETE FROM pixel_town_social_env_state WHERE step = ?", (completed,))
+
+        resumed, env = await open_session()
+        try:
+            state = resumed.to_status()
+            assert state.step_count == completed
+            assert state.simulation_time == (start + timedelta(seconds=60 * completed)).isoformat()
+            assert resumed.society._agents[0]._step_index == completed
+            await resumed.run_step()
+            with closing(sqlite3.connect(db)) as conn:
+                events = conn.execute(
+                    "SELECT latest_event FROM pixel_town_social_env_state ORDER BY step"
+                ).fetchall()
+                assert events == [("发出邀请",), ("一起散步",)][:completed + 1]
+                assert conn.execute(
+                    "SELECT COUNT(*) FROM pixel_town_social_agent_state"
+                ).fetchone()[0] == 2 * (completed + 1)
+        finally:
+            await resumed.stop()
+
+    asyncio.run(scenario())
+
+
+def test_resume_counts_only_frames_a_late_resident_participated_in(live_town):
+    _, open_session = live_town
+
+    async def scenario():
+        for expected in ([0], [1, 0], [2, 1]):
+            session, _ = await open_session(guest=len(expected) == 2)
+            try:
+                assert [agent._step_index for agent in session.society._agents] == expected
+                await session.run_step()
+            finally:
+                await session.stop()
+
+    asyncio.run(scenario())
+
+
+def test_resume_keeps_unread_mail_beyond_the_five_message_preview(live_town):
+    _, open_session = live_town
+
+    async def scenario():
+        session, env = await open_session()
+        try:
+            for i in range(6):
+                await env.send_message(1, 2, str(i))
+            await session.run_step()
+            before = (await env.observe_agent_with_inbox(2))["inbox_messages"]
+            assert len(before) == 7
+        finally:
+            await session.stop()
+
+        resumed, env = await open_session()
+        try:
+            assert (await env.observe_agent(2))["recent_messages"] == before[-5:]
+            assert (await env.receive_messages(2))["messages"] == before
+            await resumed.run_step()
+        finally:
+            await resumed.stop()
+
+        again, env = await open_session()
+        try:
+            assert (await env.receive_messages(2))["messages"] == []
+            with closing(sqlite3.connect(again.run_dir / "sqlite.db")) as conn:
+                assert conn.execute(
+                    "SELECT step, overflow FROM pixel_town_social_inbox_checkpoint"
+                ).fetchall() == [(1, "{}")]
+                assert not conn.execute(
+                    "SELECT 1 FROM replay_dataset_catalog WHERE table_name = 'pixel_town_social_inbox_checkpoint'"
+                ).fetchone()
+        finally:
+            await again.stop()
 
     asyncio.run(scenario())
 

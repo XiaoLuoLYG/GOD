@@ -71,8 +71,9 @@ frontend replay validation without spending LLM calls.
         # Residents added mid-run have fewer completed steps than the town.
         with closing(sqlite3.connect(db_path)) as conn:
             self._step_index = conn.execute(
-                "SELECT COUNT(DISTINCT step) FROM pixel_town_social_agent_state "
-                "WHERE agent_id = ? AND step <= ?",
+                "SELECT COUNT(DISTINCT resident.step) FROM pixel_town_social_agent_state resident "
+                "JOIN pixel_town_social_env_state frame ON frame.step = resident.step "
+                "WHERE resident.agent_id = ? AND resident.step <= ?",
                 (self.id, latest_step),
             ).fetchone()[0]
         if self._step_index:

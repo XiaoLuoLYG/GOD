@@ -265,6 +265,8 @@ class RouterBase(ABC):
         """
         self.t = start_datetime
         for env_module in self.env_modules:
+            if isinstance(env_module, EnvBase):
+                await env_module._register_state_tables()
             await env_module.init(start_datetime)
 
     async def step(self, tick: int, t: datetime):

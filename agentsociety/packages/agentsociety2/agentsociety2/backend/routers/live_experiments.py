@@ -196,6 +196,12 @@ def _read_replay_tail(db_path: Path) -> tuple[int, datetime] | None:
         logger.debug("Unable to inspect replay tail from %s: %s", db_path, exc)
         return None
 
+    # Older town writers committed the residents before the environment.
+    # A resident-only tail (even on the very first step) is not a completed frame.
+    town_frames = [row for row in datasets if row["table_name"] == "pixel_town_social_env_state"]
+    if town_frames:
+        datasets = town_frames
+
     def priority(row: sqlite3.Row) -> int:
         capabilities = str(row["capabilities_json"] or "")
         if "agent_snapshot" in capabilities:
