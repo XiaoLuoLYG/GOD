@@ -1,6 +1,9 @@
 import json
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
+
+import pytest
 
 from agentsociety2.backend.routers import replay
 from agentsociety2.backend.services import map_packages
@@ -105,6 +108,27 @@ def test_invalid_dimensions_and_collision_cells_have_diagnostics(tmp_path: Path)
         assert any(issue["group"] == "collisions" for issue in result.issues)
 
 
+def test_repeated_map_reads_share_parsing_but_keep_edits_and_validation_fresh(tmp_path: Path) -> None:
+    package = _write_package(tmp_path)
+    manifest = package / "map.yaml"
+    original = manifest.read_text(encoding="utf-8").replace("Demo Map", "Morning Town")
+    manifest.write_text(original, encoding="utf-8")
+
+    with patch.object(map_packages.yaml, "safe_load", wraps=map_packages.yaml.safe_load) as parse:
+        first = map_packages.load_map_package_by_manifest(manifest)
+        first.manifest["locations"][0]["name"] = "Edited in memory"
+        second = map_packages.load_map_package_by_manifest(manifest)
+        assert second.manifest["locations"][0]["name"] == "Plaza"
+        assert parse.call_count == 1
+
+        manifest.write_text(original.replace("Morning", "Evening"), encoding="utf-8")
+        assert map_packages.load_map_package_by_manifest(manifest).display_name == "Evening Town"
+        assert parse.call_count == 2
+
+    (package / "visuals" / "tiles" / "ground.png").unlink()
+    assert not map_packages.load_map_package_by_manifest(manifest).validation.ok
+
+
 def test_map_package_validation_and_replay_metadata(tmp_path: Path) -> None:
     agentsociety_root = tmp_path / "maps & experiments"
     workspace = agentsociety_root / "quick_experiments"
@@ -132,7 +156,10 @@ def test_map_package_validation_and_replay_metadata(tmp_path: Path) -> None:
     package_info = map_packages.load_map_package_by_manifest(package / "map.yaml")
     assert package_info.validation.ok is True
 
-    info = replay._map_info_response(str(workspace), "demo", "1")
+    with patch.object(map_packages, "_load_structured", wraps=map_packages._load_structured) as read:
+        info = replay._map_info_response(str(workspace), "demo", "1")
+    # Validation and metadata can each read the grid once, regardless of tileset count.
+    assert sum(call.args[0].name == "map.json" for call in read.call_args_list) <= 2
     assert info.map_id == "demo_map"
     preview_url = urlsplit(info.preview_url)
     assert preview_url.path == "/api/v1/replay/demo/1/map/preview"
@@ -251,6 +278,51 @@ def test_generated_map_packages_are_discovered_but_drafts_are_hidden(tmp_path: P
     by_id = {package.map_id: package for package in packages}
     assert set(by_id) == {"the_ville", "moon_tower"}
     assert "draft_123" not in by_id
+
+
+@pytest.mark.parametrize("overwrite", [True, False])
+def test_failed_map_manifest_write_never_exposes_a_partial_package(monkeypatch, tmp_path, overwrite):
+    source = _write_package(tmp_path / "source")
+    (source / "characters/Resident.png").unlink()
+    archive = map_packages.export_map_pack(
+        map_packages.load_map_package_by_manifest(source / "map.yaml"), tmp_path / "map.zip",
+    )
+    target = tmp_path / "custom/maps/town"
+    if overwrite:
+        target.mkdir(parents=True)
+        (target / "original.txt").write_text("keep", encoding="utf-8")
+
+    def interrupted(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(map_packages, "_rewrite_manifest_map_id", interrupted)
+        with pytest.raises(OSError, match="disk full"):
+            map_packages.import_map_pack_zip(archive, root=tmp_path, requested_map_id="town", overwrite=overwrite)
+
+    if overwrite:
+        assert [p.name for p in target.iterdir()] == ["original.txt"]
+    else:
+        assert not target.exists()
+    installed = map_packages.import_map_pack_zip(archive, root=tmp_path, requested_map_id="town", overwrite=overwrite)
+    assert installed.package_path == target.resolve() and installed.map_id == "town"
+    assert installed.manifest_path == (target / "map.yaml").resolve()
+    assert any(str(target.resolve()) in message for message in installed.validation.warnings)
+    assert installed.validation.ok and not (target / "original.txt").exists()
+    assert list(target.parent.iterdir()) == [target]
+
+
+def test_map_pack_rechecks_route_requirements_after_renaming(tmp_path: Path) -> None:
+    source = _write_package(tmp_path / "source")
+    archive = map_packages.export_map_pack(
+        map_packages.load_map_package_by_manifest(source / "map.yaml"), tmp_path / "map.zip",
+    )
+    target = tmp_path / "custom/maps/the_ville"
+    target.mkdir(parents=True)
+    (target / "original.txt").write_bytes(b"preserve")
+    with pytest.raises(ValueError, match="required route"):
+        map_packages.import_map_pack_zip(archive, root=tmp_path, requested_map_id="the_ville", overwrite=True)
+    assert (target / "original.txt").read_bytes() == b"preserve"
 
 
 def test_import_map_pack_zip_installs_into_custom_maps(tmp_path: Path) -> None:

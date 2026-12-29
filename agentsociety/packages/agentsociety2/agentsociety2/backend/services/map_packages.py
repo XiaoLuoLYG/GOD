@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 import heapq
 import json
 import os
@@ -108,10 +110,17 @@ def map_package_roots(root: Path | None = None) -> tuple[Path, ...]:
     return (maps_root(root), generated_maps_root(root))
 
 
+@lru_cache(maxsize=8)
+def _parse_map_yaml(text: str) -> Any:
+    return yaml.safe_load(text)
+
+
 def _load_structured(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     if path.suffix.lower() in {".yaml", ".yml"}:
-        data = yaml.safe_load(text)
+        # Replay requests share the same small manifest. Key by content so edits
+        # take effect immediately, and keep each caller's nested data independent.
+        data = deepcopy(_parse_map_yaml(text)) if len(text) <= 128 * 1024 else yaml.safe_load(text)
     else:
         data = json.loads(text)
     if not isinstance(data, dict):
@@ -252,8 +261,12 @@ def load_tiled_map(package: MapPackage) -> tuple[Path, dict[str, Any]]:
     return path, _load_structured(path)
 
 
-def tileset_image_path(package: MapPackage, tileset_index: int) -> Path:
-    map_path, tiled_map = load_tiled_map(package)
+def tileset_image_path(
+    package: MapPackage, tileset_index: int, *, tiled_map: dict[str, Any] | None = None,
+) -> Path:
+    map_path = tiled_map_path(package)
+    if tiled_map is None:
+        tiled_map = _load_structured(map_path)
     tilesets = tiled_map.get("tilesets", []) or []
     if tileset_index < 0 or tileset_index >= len(tilesets):
         raise IndexError("Tileset not found")
@@ -610,6 +623,8 @@ def import_map_pack_zip(
     requested_map_id: str | None = None,
     overwrite: bool = False,
 ) -> MapPackage:
+    from dataclasses import replace
+
     root = root or agentsociety_root()
     with tempfile.TemporaryDirectory(prefix="god-map-pack-") as temp:
         extracted = package_archives.safe_extract_zip(zip_path, Path(temp))
@@ -621,14 +636,23 @@ def import_map_pack_zip(
             raise ValueError(f"Imported MapPack is invalid: {package.validation.errors}")
         map_id = package_archives.sanitize_id(requested_map_id or package.map_id, "map")
         target = maps_root(root) / map_id
-        if target.exists():
-            if not overwrite:
-                raise FileExistsError(f"MapPack already exists: {map_id}")
-            shutil.rmtree(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(package.package_path, target)
-        _rewrite_manifest_map_id(target, map_id)
-    return load_map_package_by_manifest(_manifest_path_for_dir(target) or target / "map.yaml")
+        with package_archives.staged_install(
+            target, overwrite=overwrite, conflict=f"MapPack already exists: {map_id}",
+        ) as incoming:
+            shutil.copytree(package.package_path, incoming)
+            _rewrite_manifest_map_id(incoming, map_id)
+            # Required routes can depend on the ID chosen during import.
+            package = load_map_package_by_manifest(incoming / manifest_path.name)
+            if not package.validation.ok:
+                raise ValueError(f"Imported MapPack is invalid: {package.validation.errors}")
+    target = target.resolve()
+    warnings = tuple(
+        message.replace(str(package.package_path), str(target)) for message in package.validation.warnings
+    )
+    return replace(
+        package, package_path=target, manifest_path=target / manifest_path.name,
+        validation=replace(package.validation, warnings=warnings),
+    )
 
 
 def _find_manifest_in_extracted_root(root: Path) -> Path | None:

@@ -4,6 +4,70 @@ const { join } = require('node:path')
 const test = require('node:test')
 const { chromium } = require('playwright-core')
 
+test('Batch append syncs saved residents and retries without another import or save', { timeout: 30000 }, async t => {
+  const { preview } = await import('vite')
+  const server = await preview({
+    root: join(__dirname, '..'), configFile: false, preview: { host: '127.0.0.1', port: 0 },
+  })
+  t.after(() => server.close())
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'en-US' })
+  page.setDefaultTimeout(8000)
+  const changes = []
+  const status = { status: 'waiting', step_count: 1 }
+  const agent = { agent_id: 2, agent_type: 'ScriptedPixelTownAgent', kwargs: { id: 2, name: 'Bob' } }
+  const config = { env_modules: [], agents: [] }
+  await page.routeWebSocket('**/ws*', () => {})
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const reply = json => route.fulfill({ json })
+    if (path.endsWith('/map')) return reply({
+      map_id: 'town', tiled_map_url: '/api/tiled', tile_size: 32, locations: [], interactions: [],
+    })
+    if (path.endsWith('/tiled')) return reply({
+      type: 'map', orientation: 'orthogonal', width: 1, height: 1, tilewidth: 32, tileheight: 32,
+      tilesets: [], layers: [{ name: 'Collisions', type: 'tilelayer', width: 1, height: 1, data: [0] }],
+    })
+    if (path.endsWith('/sessions') || path.endsWith('/status')) return reply(status)
+    if (path.endsWith('/timeline')) return reply([{ step: 0, t: '08:20' }])
+    if (path.endsWith('/agents/profiles')) return reply([])
+    if (path.endsWith('/bundle')) return reply({ step: 0, t: '08:20', env_state_rows: {} })
+    if (path.endsWith('/init')) {
+      if (request.method() === 'PUT') changes.push('save')
+      return reply({ config })
+    }
+    if (path.endsWith('/import-preview')) return reply({ valid_count: 1, invalid_count: 0, rows: [{ row_index: 1, valid: true, agent, errors: [] }] })
+    if (path.endsWith('/agents/apply')) {
+      changes.push(request.postDataJSON().mode)
+      return reply({ config: { ...config, agents: [agent] } })
+    }
+    if (path.endsWith('/sync-agents')) {
+      const retry = changes.includes('sync')
+      changes.push('sync')
+      return retry ? reply({ status, added_agent_ids: [2] })
+        : route.fulfill({ status: 500, json: { detail: 'Check the launcher logs.' } })
+    }
+    return reply({})
+  })
+  await page.goto(server.resolvedUrls.local[0] + 'pixel-replay/town/1?workspace_path=sample&lang=en')
+  await page.getByRole('tab', { name: 'Residents' }).click()
+  await page.getByRole('button', { name: 'Add Agent' }).click()
+  const batch = page.getByRole('button', { name: 'Batch Import' })
+  await batch.click()
+  const dialog = page.getByRole('dialog', { name: 'Batch Import Agents' })
+  await dialog.locator('textarea').fill(JSON.stringify([agent]))
+  await dialog.getByRole('button', { name: 'Preview' }).click()
+  await dialog.getByRole('button', { name: 'Apply Valid Rows' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByText(/HTTP 500 · Check the launcher logs/).waitFor()
+  assert.deepEqual(changes, ['append', 'sync'])
+  await page.getByRole('button', { name: 'Retry live sync' }).click()
+  await batch.waitFor({ state: 'hidden' })
+  assert.deepEqual(changes, ['append', 'sync', 'sync'])
+})
+
 test('Setup keeps the selected runtime when a reload and a failed launch overlap', async t => {
   const { preview } = await import('vite')
   const server = await preview({
@@ -75,6 +139,73 @@ test('Setup keeps the selected runtime when a reload and a failed launch overlap
       assert.equal(config.GOD_LLM_MODEL, 'current')
       assert.equal(requests, 2)
       assert.deepEqual(errors, [])
+    })
+  }
+})
+
+test('A failed live start needs a recorded frame before opening the replay', { timeout: 30000 }, async t => {
+  const { preview } = await import('vite')
+  const server = await preview({
+    root: join(__dirname, '..'), configFile: false, preview: { host: '127.0.0.1', port: 0 },
+  })
+  t.after(() => server.close())
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
+  t.after(() => browser.close())
+
+  for (const state of ['empty', 'missing', 'recorded', 'failed session', 'still preparing']) {
+    await t.test(state, async t => {
+      const page = await browser.newPage({ locale: 'en-US' })
+      t.after(() => page.close())
+      page.setDefaultTimeout(6000)
+      let starts = 0
+      let reads = 0
+      await page.routeWebSocket('**/ws*', () => {})
+      await page.route('**/api/**', route => {
+        const path = new URL(route.request().url()).pathname
+        const reply = json => route.fulfill({ json })
+        if (path.endsWith('/map')) return reply({
+          map_id: 'town', tiled_map_url: '/api/tiled', locations: [], interactions: [],
+        })
+        if (path.endsWith('/tiled')) return reply({
+          type: 'map', orientation: 'orthogonal', width: 1, height: 1, tilewidth: 32, tileheight: 32,
+          tilesets: [], layers: [{ name: 'Collisions', type: 'tilelayer', width: 1, height: 1, data: [0] }],
+        })
+        if (path.endsWith('/sessions')) return state === 'failed session'
+          ? reply({ status: 'failed', error: 'Private runtime details' })
+          : reply({ status: 'waiting', step_count: 0, default_tick: 60 })
+        if (path.endsWith('/run-step')) {
+          starts++
+          if (state === 'still preparing') return reply({ status: 'waiting', step_count: 1 })
+          return route.fulfill({ status: 504, json: { detail: 'First step timed out.' } })
+        }
+        if (path.endsWith('/timeline')) {
+          reads++
+          if (state === 'missing' || (state === 'still preparing' && reads === 1)) {
+            return route.fulfill({ status: 404, json: { detail: 'Database not found' } })
+          }
+          return reply(state === 'recorded' || state === 'still preparing' ? [{ step: 0, t: '08:20' }] : [])
+        }
+        if (path.endsWith('/agents/profiles')) return reply([])
+        if (path.endsWith('/bundle')) return reply({
+          step: 0, t: '08:20', env_state_rows: { town: { row: { latest_event: 'Recorded event' } } },
+        })
+        return reply({})
+      })
+      await page.goto(server.resolvedUrls.local[0] + 'pixel-replay/town/1?workspace_path=sample&lang=en')
+      if (state === 'recorded' || state === 'still preparing') {
+        await page.locator('.pixel-step-card').getByText('Recorded event').waitFor()
+      } else {
+        await page.locator('.pixel-replay-error, .pixel-rail-control-header').first().waitFor()
+        const text = await page.locator('body').innerText()
+        assert.match(text, /The live experiment failed to start/)
+        assert.doesNotMatch(text, /Private runtime details/)
+        if (state !== 'failed session') assert.match(text, /HTTP 504 · First step timed out\./)
+        assert.equal(await page.getByRole('button', { name: 'Try again' }).count(), 1)
+        assert.equal(await page.getByRole('button', { name: 'Open Setup' }).count(), 1)
+        assert.equal(await page.locator('.pixel-rail-control-header').count(), 0)
+      }
+      assert.equal(starts, state === 'failed session' ? 0 : 1)
+      assert.equal(reads, state === 'still preparing' ? 2 : 1)
     })
   }
 })

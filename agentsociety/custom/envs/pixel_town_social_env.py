@@ -12,11 +12,19 @@ import sqlite3
 from typing import Any, ClassVar
 
 from agentsociety2.env import EnvBase, tool
-from agentsociety2.storage import ColumnDef
+from agentsociety2.storage import ColumnDef, TableSchema
 import yaml
 
 
 Tile = tuple[int, int]
+
+# Keep only the latest unread overflow, outside public replay datasets.
+_RECENT_LIMIT = 5
+_INBOX = TableSchema(
+    name="pixel_town_social_inbox_checkpoint",
+    columns=[ColumnDef("id", "INTEGER"), ColumnDef("step", "INTEGER"), ColumnDef("overflow", "JSON")],
+    primary_key=["id"],
+)
 
 
 def _repo_root() -> Path:
@@ -103,6 +111,7 @@ class PixelTownSocialEnv(EnvBase):
         ColumnDef("current_phase", "TEXT"),
         ColumnDef("latest_event", "TEXT"),
         ColumnDef("latest_communications", "TEXT"),
+        ColumnDef("tick_seconds", "INTEGER"),
     ]
 
     def __init__(
@@ -858,12 +867,27 @@ supports direct/group messages between agents.
                 ).fetchall()
                 env_row = conn.execute(
                     """
-                    SELECT total_messages_sent, current_phase, latest_event, latest_communications
+                    SELECT *
                     FROM pixel_town_social_env_state
                     WHERE step = ?
                     """,
                     (latest_step,),
                 ).fetchone()
+                overflow = {}
+                if conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (_INBOX.name,)
+                ).fetchone():
+                    checkpoint = conn.execute(
+                        "SELECT overflow FROM pixel_town_social_inbox_checkpoint WHERE id = 1 AND step = ?",
+                        (latest_step,),
+                    ).fetchone()
+                    if checkpoint:
+                        try:
+                            saved = json.loads(checkpoint[0])
+                        except (TypeError, ValueError):
+                            saved = {}
+                        if isinstance(saved, dict):
+                            overflow = saved
             finally:
                 conn.close()
 
@@ -937,33 +961,35 @@ supports direct/group messages between agents.
                     isinstance(message, dict) and isinstance(message.get("content"), str)
                     for message in recent
                 ):
-                    self._mailboxes[agent_id] = recent
+                    older = overflow.get(str(agent_id))
+                    self._mailboxes[agent_id] = older + recent if isinstance(older, list) else recent
                 elif last_message:
                     self._mailboxes[agent_id] = [self._build_message("restored", 0, last_message, group_id=1)]
                 else:
                     self._mailboxes[agent_id] = []
 
+            tick_seconds = None
             if env_row is not None:
                 self._total_messages_sent = int(env_row["total_messages_sent"] or 0)
                 self._current_phase = str(env_row["current_phase"] or "setup")
                 self._latest_event = str(env_row["latest_event"] or "")
-                try:
-                    communications = json.loads(
-                        env_row["latest_communications"] or "[]"
-                    )
-                except json.JSONDecodeError:
-                    communications = []
-                self._step_communications = (
-                    communications if isinstance(communications, list) else []
-                )
+                if "tick_seconds" in env_row.keys():
+                    tick_seconds = env_row["tick_seconds"]
 
+            # The completed frame already contains its messages. Only inboxes carry over.
+            self._step_communications = []
             self._step_counter = int(latest_step) + 1
             return {
                 "restored": True,
                 "latest_step": latest_step,
+                "tick_seconds": tick_seconds,
                 "agent_count": len(agent_rows),
                 "current_phase": self._current_phase,
             }
+
+    def sync_simulation_clock(self, t: datetime) -> None:
+        """Timestamp messages sent between steps with the current live clock."""
+        self.t = t
 
     async def step(self, tick: int, t: datetime) -> None:
         async with self._lock:
@@ -979,11 +1005,29 @@ supports direct/group messages between agents.
                 "current_phase": self._current_phase,
                 "latest_event": self._latest_event,
                 "latest_communications": json.dumps(self._step_communications),
+                "tick_seconds": tick,
             }
             self._step_communications = []
+            overflow = {
+                str(agent_id): messages[:-_RECENT_LIMIT]
+                for agent_id, messages in self._mailboxes.items()
+                if len(messages) > _RECENT_LIMIT
+            }
 
-        await self._write_agent_state_batch(step=self._step_counter, t=t, records=records)
-        await self._write_env_state(step=self._step_counter, t=t, **env_record)
+        if self._replay_writer is not None:
+            step = self._step_counter
+            await self._replay_writer.register_table(_INBOX)
+            await self._write_env_state(
+                step=step,
+                t=t,
+                _related_rows={
+                    f"{self._state_table_prefix}_agent_state": [
+                        {"step": step, "t": t, **record} for record in records
+                    ],
+                    _INBOX.name: [{"id": 1, "step": step, "overflow": overflow}],
+                },
+                **env_record,
+            )
         self._step_counter += 1
 
     def _advance_movements(self, tick: int) -> None:
@@ -1369,7 +1413,7 @@ supports direct/group messages between agents.
             "emotion": self._emotions.get(agent_id, "平静"),
             "message_count": len(messages),
             "last_message": last_message,
-            "recent_messages": list(messages[-5:]),
+            "recent_messages": list(messages[-_RECENT_LIMIT:]),
             "nearby_agents": self._nearby_agents(agent_id),
             "current_phase": self._current_phase,
             "latest_event": self._latest_event,

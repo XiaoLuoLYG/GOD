@@ -125,6 +125,7 @@ export default {
         spriteRequiredBeforeSave: '保存前需要先根据参考图生成角色形象。',
         locationRequired: '保存智能体前，请先选择一个有效出生地点。',
         locationUnavailable: '当前地图还没有可用地点。请先在 Map Studio 添加地点，再保存智能体。',
+        imageKeyHint: '留空会沿用当前服务的密钥。更换主机、端口或协议时，请填写新密钥。',
         generateSprite: '生成角色形象',
         generate: '生成选项',
         generated: '已生成候选选项。',
