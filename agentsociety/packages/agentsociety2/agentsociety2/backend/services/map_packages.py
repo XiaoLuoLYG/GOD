@@ -622,6 +622,7 @@ def import_map_pack_zip(
     root: Path | None = None,
     requested_map_id: str | None = None,
     overwrite: bool = False,
+    guard: package_archives.InstallGuard | None = None,
 ) -> MapPackage:
     from dataclasses import replace
 
@@ -637,7 +638,7 @@ def import_map_pack_zip(
         map_id = package_archives.sanitize_id(requested_map_id or package.map_id, "map")
         target = maps_root(root) / map_id
         with package_archives.staged_install(
-            target, overwrite=overwrite, conflict=f"MapPack already exists: {map_id}",
+            target, overwrite=overwrite, guard=guard, conflict=f"MapPack already exists: {map_id}",
         ) as incoming:
             shutil.copytree(package.package_path, incoming)
             _rewrite_manifest_map_id(incoming, map_id)
