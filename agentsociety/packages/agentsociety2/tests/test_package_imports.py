@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -381,6 +383,74 @@ def test_overwrite_cannot_replace_a_different_package_than_previewed(monkeypatch
     assert response.status_code == 400
     assert (target / "original.txt").read_bytes() == b"preserve"
     package_import_service.cancel_preview(token)
+
+
+@pytest.mark.parametrize("change", ["config", "replay", "repack", "start"])
+def test_stale_experiment_preview_can_only_be_saved_as(monkeypatch, tmp_path, change):
+    client = _client(monkeypatch, tmp_path)
+    workspace = tmp_path / "agentsociety/quick_experiments"
+    target = workspace / "hypothesis_town/experiment_2"
+    config = target / "init/init_config.json"
+    db = target / "run/sqlite.db"
+    config.parent.mkdir(parents=True)
+    config.write_bytes(b'{"name":"original"}')
+    db.parent.mkdir()
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE frames (step INTEGER)")
+        conn.execute("INSERT INTO frames VALUES (1)")
+
+    token = _preview_town(client, tmp_path, "experiment_2/")["preview_token"]
+    with monkeypatch.context() as patch:
+        if change == "config":
+            draft = config.with_suffix(".tmp")
+            draft.write_bytes(b'{"name":"edited"}')
+            draft.replace(config)
+        elif change == "replay":
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("INSERT INTO frames VALUES (2)")
+        elif change == "repack":
+            repack = package_import_service._zip_staged_package
+
+            def swap(source):
+                archive = repack(source)
+                target.rename(target.with_name("old"))
+                target.mkdir()
+                (target / "replacement").write_text("another experiment")
+                return archive
+
+            patch.setattr(package_import_service, "_zip_staged_package", swap)
+        else:
+            packs = package_import_service.experiment_packs
+            copy = packs._copy_experiment_without_run
+            manager = live_experiments.LiveExperimentManager()
+            patch.setattr(live_experiments, "manager", manager)
+
+            def start_session(*args, **kwargs):
+                copy(*args, **kwargs)
+                session = live_experiments.LiveExperimentSession(
+                    workspace_path=workspace, hypothesis_id="town", experiment_id="2"
+                )
+                session.status = "waiting"
+                manager._sessions[manager._key(str(workspace), "town", "2")] = session
+
+            patch.setattr(packs, "_copy_experiment_without_run", start_session)
+
+        url = "/api/v1/god/packages/install"
+        response = client.post(url, json={
+            "preview_token": token, "conflict_strategy": "overwrite", "start_immediately": True,
+        })
+        assert response.status_code == 400
+        assert not (tmp_path / ".god/run/start-request.json").exists()
+
+    retry = client.post(url, json={"preview_token": token, "conflict_strategy": "save_as"})
+    assert retry.status_code == 200, retry.text
+    assert Path(retry.json()["install_path"]) == workspace.resolve() / "hypothesis_town_2/experiment_2"
+    if change == "repack":
+        assert (target / "replacement").read_text() == "another experiment"
+    else:
+        assert json.loads(config.read_bytes())["name"] == ("edited" if change == "config" else "original")
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute("SELECT MAX(step) FROM frames").fetchone()[0] == (2 if change == "replay" else 1)
 
 
 @pytest.mark.parametrize("state", ["initializing", "waiting", "running_step", "closing"])

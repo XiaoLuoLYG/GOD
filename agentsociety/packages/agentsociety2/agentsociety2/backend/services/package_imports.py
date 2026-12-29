@@ -28,18 +28,10 @@ class PackagePreview:
     install_path: str
     created_at: float
     experiment_id: str | None = None
-    destination_stamp: tuple[int, int, int] | None = None
+    destination_stamp: bytes | None = None
 
 
 _PREVIEWS: dict[str, PackagePreview] = {}
-
-
-def _destination_stamp(path: Path) -> tuple[int, int, int] | None:
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return None
-    return info.st_dev, info.st_ino, info.st_mtime_ns
 
 
 def create_preview(
@@ -67,7 +59,7 @@ def create_preview(
             if display_name == inferred_name:
                 display_name = resource_id
         install_path = _install_path(package_type, resource_id, experiment_id, agentsociety_root, workspace_root)
-        destination_stamp = _destination_stamp(install_path)
+        destination_stamp = package_archives.destination_stamp(install_path)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -108,18 +100,17 @@ def install_preview(
     try:
         target_id = requested_id or preview.resource_id
         target = Path(preview.install_path)
-        if overwrite:
-            current = _install_path(
-                preview.package_type, target_id, preview.experiment_id, agentsociety_root, workspace_root,
-            )
-            if (
-                target_id != preview.resource_id
-                or current != target
-                or _destination_stamp(target) != preview.destination_stamp
-            ):
-                raise FileExistsError("The install destination changed. Preview the package again before overwriting.")
-            if preview.package_type == "experiment" and experiment_in_use and experiment_in_use(target):
+        def check_target(actual: Path, stamp: bytes | None) -> None:
+            # Called before copying and again under the install lock, just before the move.
+            if actual != target or stamp != preview.destination_stamp:
+                raise FileExistsError("The destination changed. Preview the package again or choose Save As.")
+            if preview.package_type == "experiment" and experiment_in_use and experiment_in_use(actual):
                 raise FileExistsError("This experiment has a live session. Stop it before overwriting or choose Save As.")
+
+        guard = check_target if overwrite else None
+        if overwrite:
+            if target_id != preview.resource_id:
+                raise FileExistsError("Preview the selected ID again before overwriting.")
             # A package that appeared after a conflict-free preview was never approved for removal.
             overwrite = preview.conflict
         elif not requested_id and target.exists():
@@ -135,6 +126,7 @@ def install_preview(
                 root=agentsociety_root,
                 requested_map_id=target_id,
                 overwrite=overwrite,
+                guard=guard,
             )
             return {"package_type": "map", "resource_id": package.map_id, "install_path": str(package.package_path)}
         if preview.package_type == "agent":
@@ -143,6 +135,7 @@ def install_preview(
                 root=agentsociety_root,
                 requested_pack_id=target_id,
                 overwrite=overwrite,
+                guard=guard,
             )
             return {"package_type": "agent", "resource_id": package.pack_id, "install_path": str(package.package_path)}
         if preview.package_type == "experiment":
@@ -154,6 +147,7 @@ def install_preview(
                 # Repacking the contents drops the enclosing experiment_N directory.
                 requested_experiment_id=preview.experiment_id,
                 overwrite=overwrite,
+                guard=guard,
             )
             return {
                 "package_type": "experiment",

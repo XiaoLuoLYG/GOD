@@ -112,6 +112,32 @@ def test_validate_experiment_pack_discovers_map_dependency(tmp_path: Path) -> No
     assert preview.map_id == "demo_map"
 
 
+@pytest.mark.parametrize("has_context", [True, False])
+def test_exported_flat_pack_keeps_number_without_editing_source(tmp_path, has_context):
+    root = tmp_path / "agentsociety"
+    original = _write_experiment(root)
+    exp = original.rename(original.with_name("experiment_2"))
+    context = exp / "init/experiment_context.json"
+    if has_context:
+        before = context.read_bytes()
+    else:
+        context.unlink()
+    archive = tmp_path / "demo.zip"
+    experiment_packs.export_experiment_pack(exp, archive)
+    if has_context:
+        assert context.read_bytes() == before
+    else:
+        assert not context.exists()
+    unpacked = package_archives.safe_extract_zip(archive, tmp_path / "flat")
+    assert (unpacked / "init/init_config.json").exists()
+    preview = experiment_packs.preview_experiment_pack(unpacked)
+    assert (preview.hypothesis_id, preview.experiment_id) == ("demo", "2")
+    installed = experiment_packs.import_experiment_pack_zip(archive, workspace_root=tmp_path / "other")
+    assert installed.package_path.name == "experiment_2"
+    if has_context:
+        assert installed.display_name == "Demo"
+
+
 @pytest.mark.parametrize(("manifest", "expected"), [
     ("/Users/author/map.yaml", None),
     (r"C:\Users\author\map.yaml", None),

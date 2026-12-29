@@ -241,6 +241,7 @@ def import_agent_pack_zip(
     root: Path | None = None,
     requested_pack_id: str | None = None,
     overwrite: bool = False,
+    guard: package_archives.InstallGuard | None = None,
 ) -> AgentPack:
     root = root or agentsociety_root()
     with tempfile.TemporaryDirectory(prefix="god-agent-pack-") as temp:
@@ -253,7 +254,7 @@ def import_agent_pack_zip(
         pack_id = _sanitize_pack_id(str(requested_pack_id or manifest.get("pack_id") or manifest_path.parent.name))
         target = agent_packs_root(root) / pack_id
         with package_archives.staged_install(
-            target, overwrite=overwrite, conflict=f"AgentPack already exists: {pack_id}",
+            target, overwrite=overwrite, guard=guard, conflict=f"AgentPack already exists: {pack_id}",
         ) as incoming:
             shutil.copytree(manifest_path.parent, incoming)
             _rewrite_agent_pack_manifest_id(incoming, pack_id)
