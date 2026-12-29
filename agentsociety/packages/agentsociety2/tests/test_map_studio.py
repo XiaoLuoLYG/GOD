@@ -3,6 +3,7 @@ from functools import partial
 import heapq
 from io import BytesIO
 from pathlib import Path
+import tempfile
 from zipfile import ZipFile
 
 import anyio
@@ -238,6 +239,7 @@ def test_map_studio_draft_patch_publish_and_setup_visibility(monkeypatch, tmp_pa
 
 def test_map_studio_draft_can_export_before_publish(monkeypatch, tmp_path):
     _configure_tmp_god(monkeypatch, tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     _write_default_map_root(tmp_path)
 
     async def fake_image(**_kwargs):
@@ -259,6 +261,9 @@ def test_map_studio_draft_can_export_before_publish(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"
     assert f"{created.map_id}-map-pack.zip" in response.headers["content-disposition"]
+    saved, = (tmp_path / ".god" / "exports" / "maps").glob("*.zip")
+    assert saved.read_bytes() == response.content
+    assert not (tmp_path / f"{created.map_id}-map-pack.zip").exists()
     with ZipFile(BytesIO(response.content)) as archive:
         assert "map.yaml" in archive.namelist()
         assert "visuals/map.json" in archive.namelist()
