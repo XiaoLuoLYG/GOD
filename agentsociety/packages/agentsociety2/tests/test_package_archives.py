@@ -66,6 +66,29 @@ def test_staged_install_rechecks_destination_before_commit(tmp_path):
     assert list(tmp_path.iterdir()) == [target]
 
 
+@pytest.mark.parametrize("edit", ["replace", "update", "wal"])
+def test_staged_install_preserves_nested_changes_during_copy(tmp_path, edit):
+    target = tmp_path / "demo"
+    inner = target / "run"
+    inner.mkdir(parents=True)
+    file = inner / "sqlite.db"
+    file.write_bytes(b"before")
+    with pytest.raises(FileExistsError, match="taken"):
+        with package_archives.staged_install(target, overwrite=True, conflict="taken") as incoming:
+            incoming.mkdir()
+            if edit == "replace":
+                draft = inner / "new"
+                draft.write_bytes(b"edited")
+                draft.replace(file)
+            elif edit == "update":
+                file.write_bytes(b"updated frame")
+            else:
+                file = inner / "sqlite.db-wal"
+                file.write_bytes(b"pending")
+    assert file.read_bytes() in (b"edited", b"updated frame", b"pending")
+    assert list(tmp_path.iterdir()) == [target]
+
+
 def test_staged_install_never_replaces_a_regular_file(tmp_path):
     target = tmp_path / "town"
     target.write_bytes(b"existing file")
