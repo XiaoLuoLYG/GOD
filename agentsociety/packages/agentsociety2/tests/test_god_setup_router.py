@@ -211,6 +211,7 @@ def test_setup_status_redacts_api_key_and_requires_first_setup(monkeypatch, tmp_
         "value": "••••cret",
     }
     assert status["model_config"]["GOD_LLM_MODEL"]["value"] == "gpt-test"
+    assert status["image_model_default"] == god_setup.IMAGE_ENV_DEFAULTS["IMAGE_GEN_MODEL_NAME"]
     assert status["needs_setup"] is True
     assert status["setup_mode"] is False
 

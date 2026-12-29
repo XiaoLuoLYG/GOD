@@ -32,6 +32,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { fetchCustom, resolveAppUrl } from '../../components/fetch';
 import PackageImportModal from '../../components/PackageImportModal';
+import ImageModelField from '../../components/ImageModelField';
 import { emptyImageConfig, updateImageConfig } from '../../utils/imageConfig';
 import { localizeMapDisplayName, localizeMapLocationName } from '../../utils/runtimeLocalization';
 import {
@@ -342,6 +343,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     const [photoPreviewUrl, setPhotoPreviewUrl] = useState('');
     const [characterAsset, setCharacterAsset] = useState<CharacterAsset | null>(null);
     const [imageConfig, setImageConfig] = useState(emptyImageConfig);
+    const [defaultImageModel, setDefaultImageModel] = useState('');
     const [groups, setGroups] = useState<StudioGroup[]>([]);
     const [selectedChoices, setSelectedChoices] = useState<Record<string, string>>({});
     const [customChoices, setCustomChoices] = useState<Record<string, string>>({});
@@ -898,6 +900,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         setPhotoPreviewUrl('');
         setCharacterAsset(nextCharacterAsset);
         setImageConfig(emptyImageConfig);
+        setDefaultImageModel('');
         setSelectedChoices(draft.selected);
         setCustomChoices(draft.custom);
         setGroups(draft.groups);
@@ -947,8 +950,9 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         try {
             const response = await fetchCustom('/api/v1/god/setup/status', { signal });
             if (!response.ok) throw new Error(response.statusText);
-            const { image_model_config: config } = await response.json();
+            const { image_model_config: config, image_model_default } = await response.json();
             if (signal.aborted || !config) return;
+            setDefaultImageModel(image_model_default || '');
             setImageConfig((current) => updateImageConfig(config, imageConfig, current));
         } catch (error) {
             if (!signal.aborted) message.warning(error instanceof Error ? error.message : String(error));
@@ -1443,12 +1447,11 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_base: event.target.value }))}
                                 />
                             </Form.Item>
-                            <Form.Item label="IMAGE_GEN_MODEL_NAME">
-                                <Input
-                                    value={imageConfig.image_model}
-                                    onChange={(event) => setImageConfig((current) => ({ ...current, image_model: event.target.value }))}
-                                />
-                            </Form.Item>
+                            <ImageModelField
+                                config={imageConfig}
+                                defaultModel={defaultImageModel}
+                                onChange={(image_model) => setImageConfig((current) => ({ ...current, image_model }))}
+                            />
                             <Form.Item label="IMAGE_GEN_API_KEY" extra={copy('imageKeyHint')}>
                                 <Input.Password
                                     value={imageConfig.image_api_key}

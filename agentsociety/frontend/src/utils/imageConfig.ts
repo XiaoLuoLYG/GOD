@@ -5,7 +5,12 @@ export const emptyImageConfig = {
     image_api_key: '',
 };
 
-type ImageConfig = typeof emptyImageConfig;
+export type ImageConfig = typeof emptyImageConfig;
+
+export function isRetiredOpenAIModel(config: ImageConfig): boolean {
+    return config.image_model.trim() === 'gpt-image-1.5'
+        && /^https:\/\/api\.openai\.com(?::443)?\/v1\/?$/i.test(config.image_api_base.trim());
+}
 
 // Only refresh fields that the user hasn't edited since the request started.
 export function updateImageConfig(

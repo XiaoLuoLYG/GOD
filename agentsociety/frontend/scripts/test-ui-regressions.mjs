@@ -4,7 +4,7 @@ import { livePhase, pendingLaunch } from '../src/pages/Setup/launchProgress.ts';
 import { syncResidents } from '../src/pages/PixelReplay/residentSync.ts';
 import { repairGroups } from '../src/pages/MapStudio/validation.ts';
 import { copyResident, nameTaken } from '../src/pages/AgentBuilder/agentEditor.ts';
-import { emptyImageConfig, updateImageConfig } from '../src/utils/imageConfig.ts';
+import { emptyImageConfig, isRetiredOpenAIModel, updateImageConfig } from '../src/utils/imageConfig.ts';
 
 test('image settings use the server model and keep edits made while status was loading', () => {
     const config = {
@@ -22,6 +22,15 @@ test('image settings use the server model and keep edits made while status was l
     assert.equal(merged.image_api_key, 'new-key');
     assert.equal(merged.image_api_base, 'https://images.example/v1');
     assert.equal(updateImageConfig(config, edited, edited).image_api_key, '');
+});
+
+test('only offer a model change for the retired ID on the official service', () => {
+    const legacy = { ...emptyImageConfig, image_api_base: 'https://api.openai.com/v1', image_model: 'gpt-image-1.5' };
+    assert.equal(isRetiredOpenAIModel(legacy), true);
+    assert.equal(isRetiredOpenAIModel({ ...legacy, image_api_base: 'https://api.openai.com/v1/' }), true);
+    assert.equal(isRetiredOpenAIModel({ ...legacy, image_api_base: 'https://images.example/v1' }), false);
+    assert.equal(isRetiredOpenAIModel({ ...legacy, image_api_base: 'https://api.openai.com.example/v1' }), false);
+    assert.equal(isRetiredOpenAIModel({ ...legacy, image_model: 'custom' }), false);
 });
 
 test('retry temporary replay reads while surfacing missing maps, access errors and malformed assets immediately', () => {

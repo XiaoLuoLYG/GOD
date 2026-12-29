@@ -2083,6 +2083,7 @@ async def setup_status() -> dict[str, Any]:
         "map_locations": _map_locations_for_status(selected_map_id),
         "model_config": {key: _redact_value(key, env.get(key)) for key in MODEL_KEYS},
         "codex_status": await codex_login_status() if env.get("GOD_AGENT_BACKEND") == "codex" else None,
+        "image_model_default": IMAGE_ENV_DEFAULTS["IMAGE_GEN_MODEL_NAME"],
         "image_model_config": {key: _redact_value(key, image_env.get(key)) for key in IMAGE_MODEL_KEYS},
         "current_experiment": current,
         "can_resume_current": has_current,

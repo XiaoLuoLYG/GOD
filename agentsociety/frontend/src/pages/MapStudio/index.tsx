@@ -35,7 +35,8 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { fetchCustom, resolveAppUrl } from '../../components/fetch';
 import LanguageToggle from '../../components/LanguageToggle';
-import { emptyImageConfig, updateImageConfig } from '../../utils/imageConfig';
+import ImageModelField from '../../components/ImageModelField';
+import { emptyImageConfig, isRetiredOpenAIModel, updateImageConfig } from '../../utils/imageConfig';
 import ValidationPanel from './ValidationPanel';
 import type { MapIssue } from './validation';
 import './style.css';
@@ -103,6 +104,7 @@ type RedactedConfigValue = {
 };
 
 type SetupStatus = {
+    image_model_default?: string;
     image_model_config?: Record<string, RedactedConfigValue>;
 };
 
@@ -167,6 +169,7 @@ export default function MapStudioPage() {
     const [imageConfigSaving, setImageConfigSaving] = useState(false);
     const [imageConfigLoading, setImageConfigLoading] = useState(true);
     const [imageConfig, setImageConfig] = useState(emptyImageConfig);
+    const [defaultImageModel, setDefaultImageModel] = useState('');
     const [imageConfigStatus, setImageConfigStatus] = useState({ configured: false, value: '' });
     const [imageConfigExpanded, setImageConfigExpanded] = useState(false);
     const [generationError, setGenerationError] = useState('');
@@ -216,7 +219,9 @@ export default function MapStudioPage() {
     const applyImageStatus = (status: SetupStatus, syncVisibleFields: boolean) => {
         const config = status.image_model_config || {};
         const apiKey = config.IMAGE_GEN_API_KEY;
-        if (syncVisibleFields && !apiKey?.configured) {
+        setDefaultImageModel(status.image_model_default || '');
+        const saved = updateImageConfig(config, emptyImageConfig, emptyImageConfig);
+        if (syncVisibleFields && (!apiKey?.configured || isRetiredOpenAIModel(saved))) {
             setImageConfigExpanded(true);
         }
         setImageConfigStatus({
@@ -860,12 +865,11 @@ export default function MapStudioPage() {
                                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_base: event.target.value }))}
                                                 />
                                             </Form.Item>
-                                            <Form.Item label="IMAGE_GEN_MODEL_NAME">
-                                                <Input
-                                                    value={imageConfig.image_model}
-                                                    onChange={(event) => setImageConfig((current) => ({ ...current, image_model: event.target.value }))}
-                                                />
-                                            </Form.Item>
+                                            <ImageModelField
+                                                config={imageConfig}
+                                                defaultModel={defaultImageModel}
+                                                onChange={(image_model) => setImageConfig((current) => ({ ...current, image_model }))}
+                                            />
                                             <Form.Item label="IMAGE_GEN_API_KEY">
                                                 <Input.Password
                                                     value={imageConfig.image_api_key}
