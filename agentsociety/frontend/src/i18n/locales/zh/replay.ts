@@ -163,7 +163,7 @@ export default {
             intervene: "干预",
             inputHint: "使用地图内命令输入框",
             status: "当前状态：{{status}}",
-            empty: "还没有实时交互记录。",
+            empty: "本次打开页面后还没有提问或干预。已保存的记录可在实验目录下的 run/artifacts/ 中查看。",
             waitingResult: "等待结果...",
             nextStepNote: "下一次运行一步/自动执行时生效",
             askPlaceholder: "/ask @系统 当前小镇发生了什么？",

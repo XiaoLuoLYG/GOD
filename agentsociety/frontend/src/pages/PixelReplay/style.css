@@ -1261,6 +1261,12 @@
 }
 
 @media (max-width: 420px) {
+    .pixel-rail-control-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+    }
+
     .pixel-rail-tabs > .ant-tabs-nav {
         padding-inline: 8px;
     }

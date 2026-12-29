@@ -163,7 +163,7 @@ export default {
             intervene: "Intervene",
             inputHint: "Use the command input on the map",
             status: "Current status: {{status}}",
-            empty: "No live interaction records yet.",
+            empty: "No questions or interventions since this page opened. Find saved replies in the experiment’s run/artifacts/ folder.",
             waitingResult: "Waiting for result...",
             nextStepNote: "takes effect on the next Run Step/Auto",
             askPlaceholder: "/ask @System What is happening in the town?",
