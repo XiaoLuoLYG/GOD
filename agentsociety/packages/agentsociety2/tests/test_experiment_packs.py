@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 from runpy import run_path
 import subprocess
 import tempfile
+from threading import Event
 from zipfile import ZipFile
 
 import pytest
@@ -334,7 +336,7 @@ def test_failed_experiment_overwrite_preserves_run_and_setup(monkeypatch, tmp_pa
     def interrupted(*args, **kwargs):
         raise OSError("disk full")
 
-    function = "_install_dependencies" if failure == "dependencies" else "_sanitize_experiment_pack_files"
+    function = "_missing_dependencies" if failure == "dependencies" else "_sanitize_experiment_pack_files"
     monkeypatch.setattr(experiment_packs, function, interrupted)
     with pytest.raises(OSError, match="disk full"):
         experiment_packs.import_experiment_pack_zip(
@@ -371,6 +373,146 @@ def test_interrupted_dependency_copy_can_be_retried(monkeypatch, tmp_path, regis
     assert not list(workspace.glob("hypothesis_*/experiment_*"))
     installed = experiment_packs.import_experiment_pack_zip(archive, workspace_root=workspace, agentsociety_root=root)
     assert installed.ok and installed.map_id == "demo_map"
+    assert (root / "custom/maps/demo_map/map.yaml").is_file()
+    assert len(list((root / "custom/agent_packs").glob("*/agent_pack.yaml"))) == 1
+
+
+@pytest.mark.parametrize("failure", ["guard", "dependency", "experiment"])
+def test_failed_commit_cannot_supply_assets_to_a_later_import(monkeypatch, tmp_path, failure):
+    source = tmp_path / "source"
+    experiment = _write_experiment(source)
+    marker = _write_map_dependency(source) / "version.txt"
+
+    def pack(version):
+        marker.write_text(version, encoding="utf-8")
+        return experiment_packs.export_experiment_pack(
+            experiment, tmp_path / f"{version}.zip", agentsociety_root=source,
+        )
+
+    first, second = pack("first"), pack("second")
+    root = tmp_path / "target"
+    target = _write_experiment(root)
+    (target / "run").mkdir()
+    replay = target / "run/sqlite.db"
+    replay.write_bytes(b"original replay")
+    registry = root / "custom"
+    args = {"workspace_root": target.parent.parent, "agentsociety_root": root}
+    rename = Path.rename
+    checks = []
+    moves = []
+
+    def guard(path, stamp):
+        if failure == "guard" and checks:
+            assert not (registry / "maps/demo_map").exists()
+            assert not list((registry / "agent_packs").glob("*/agent_pack.yaml"))
+            raise FileExistsError("live session started")
+        checks.append(stamp)
+
+    def interrupted(path, dest):
+        if failure == "experiment" and dest == target and path.name == "incoming":
+            raise OSError("experiment busy")
+        if failure == "dependency" and dest.parent.parent == registry:
+            moves.append(dest)
+            if len(moves) == 2:
+                raise OSError("asset busy")
+        return rename(path, dest)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", interrupted)
+        with pytest.raises(OSError, match="busy|live session started"):
+            experiment_packs.import_experiment_pack_zip(first, overwrite=True, guard=guard, **args)
+
+    assert replay.read_bytes() == b"original replay"
+    assert not list(registry.glob("*/*"))
+    result = experiment_packs.import_experiment_pack_zip(second, requested_hypothesis_id="second", **args)
+    assert result.ok
+    assert (registry / "maps/demo_map/version.txt").read_bytes() == b"second"
+    assert len(list((registry / "agent_packs").glob("*/agent_pack.yaml"))) == 1
+    assert replay.read_bytes() == b"original replay"
+
+
+@pytest.mark.parametrize("when", ["existing", "after_stage", "after_publish"])
+def test_failed_import_keeps_local_dependencies(monkeypatch, tmp_path, when):
+    source = tmp_path / "source"
+    experiment = _write_experiment(source)
+    _write_map_dependency(source)
+    archive = experiment_packs.export_experiment_pack(experiment, tmp_path / "demo.zip", agentsociety_root=source)
+    root = tmp_path / "target"
+    local = root / "custom/maps/demo_map/visuals/local.txt"
+    workspace = root / "quick_experiments"
+    rename = Path.rename
+    checks = []
+
+    def write_local():
+        _write_map_dependency(root)
+        local.write_bytes(b"local map edit")
+
+    def guard(path, stamp):
+        if when == "after_stage" and checks:
+            write_local()
+        checks.append(stamp)
+
+    def interrupted(path, dest):
+        if dest == workspace / "hypothesis_demo/experiment_1":
+            if when == "after_publish":
+                local.write_bytes(b"local map edit")
+            raise OSError("experiment busy")
+        return rename(path, dest)
+
+    if when == "existing":
+        write_local()
+    monkeypatch.setattr(Path, "rename", interrupted)
+    error = "Dependency already exists" if when == "after_stage" else "experiment busy"
+    with pytest.raises(OSError, match=error):
+        experiment_packs.import_experiment_pack_zip(
+            archive, workspace_root=workspace, agentsociety_root=root, guard=guard,
+        )
+    assert local.read_bytes() == b"local map edit"
+    assert list((root / "custom/maps").iterdir()) == [local.parent.parent]
+    assert not list((root / "custom/agent_packs").iterdir())
+
+
+def test_overlapping_import_cannot_reuse_assets_being_rolled_back(monkeypatch, tmp_path):
+    source = tmp_path / "source"
+    experiment = _write_experiment(source)
+    _write_map_dependency(source)
+    archive = experiment_packs.export_experiment_pack(experiment, tmp_path / "demo.zip", agentsociety_root=source)
+    root = tmp_path / "target"
+    workspace = root / "quick_experiments"
+    publishing = Event()
+    waiting = Event()
+    rename = Path.rename
+    lock = package_archives._install_lock
+
+    class ObservedLock:
+        def __enter__(self):
+            if lock.locked():
+                waiting.set()
+            lock.acquire()
+
+        def __exit__(self, *args):
+            lock.release()
+
+    def fail_first_install(path, dest):
+        if dest == workspace / "hypothesis_first/experiment_1":
+            publishing.set()
+            assert waiting.wait(10)
+            raise OSError("experiment busy")
+        return rename(path, dest)
+
+    def install(name):
+        return experiment_packs.import_experiment_pack_zip(
+            archive, workspace_root=workspace, agentsociety_root=root, requested_hypothesis_id=name,
+        )
+
+    monkeypatch.setattr(package_archives, "_install_lock", ObservedLock())
+    monkeypatch.setattr(Path, "rename", fail_first_install)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        first = worker.submit(install, "first")
+        assert publishing.wait(10)
+        assert install("second").ok
+        with pytest.raises(OSError, match="experiment busy"):
+            first.result()
     assert (root / "custom/maps/demo_map/map.yaml").is_file()
     assert len(list((root / "custom/agent_packs").glob("*/agent_pack.yaml"))) == 1
 
