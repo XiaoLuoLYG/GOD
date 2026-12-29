@@ -33,6 +33,7 @@ from agentsociety2.config import extract_json
 from agentsociety2.backend.services import agent_packs as agent_pack_service
 from agentsociety2.backend.services import experiment_registry
 from agentsociety2.backend.services.config_files import write_config_text
+from agentsociety2.backend.services.map_generation import IMAGE_MODEL_DEFAULTS as IMAGE_ENV_DEFAULTS
 from agentsociety2.backend.services.map_packages import (
     DEFAULT_MAP_ID,
     MapPackage,
@@ -81,11 +82,6 @@ IMAGE_MODEL_KEYS = (
     "IMAGE_GEN_MODEL_NAME",
     "IMAGE_GEN_PROVIDER",
 )
-IMAGE_ENV_DEFAULTS = {
-    "IMAGE_GEN_API_BASE": "https://api.openai.com/v1",
-    "IMAGE_GEN_MODEL_NAME": "gpt-image-1.5",
-    "IMAGE_GEN_PROVIDER": "openai",
-}
 IMAGE_SENSITIVE_KEYS = {"IMAGE_GEN_API_KEY"}
 AGENT_SPRITE_SIZE = (96, 128)
 AGENT_SPRITE_FRAME_SIZE = (32, 32)
@@ -420,7 +416,7 @@ def _merged_image_env() -> dict[str, str]:
             env[key] = os.environ[key]
     for key, value in _read_env().items():
         if key in IMAGE_MODEL_KEYS:
-            env[key] = value
+            env[key] = value or IMAGE_ENV_DEFAULTS.get(key, "")
     return env
 
 
@@ -2087,6 +2083,7 @@ async def setup_status() -> dict[str, Any]:
         "map_locations": _map_locations_for_status(selected_map_id),
         "model_config": {key: _redact_value(key, env.get(key)) for key in MODEL_KEYS},
         "codex_status": await codex_login_status() if env.get("GOD_AGENT_BACKEND") == "codex" else None,
+        "image_model_default": IMAGE_ENV_DEFAULTS["IMAGE_GEN_MODEL_NAME"],
         "image_model_config": {key: _redact_value(key, image_env.get(key)) for key in IMAGE_MODEL_KEYS},
         "current_experiment": current,
         "can_resume_current": has_current,

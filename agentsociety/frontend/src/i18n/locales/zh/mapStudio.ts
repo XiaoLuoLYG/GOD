@@ -16,6 +16,8 @@ export default {
         failureTitle: '地图生成失败',
     },
     imageConfig: {
+        retired: 'OpenAI 已停用 {{model}}。',
+        useModel: '改用 {{model}}',
         title: '图片模型配置',
         checking: '检查中',
         configured: '已配置 {{value}}',
