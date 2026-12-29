@@ -32,6 +32,7 @@ from agentsociety2.agent.brains.openai_compat import chat_completion_content, ch
 from agentsociety2.config import extract_json
 from agentsociety2.backend.services import agent_packs as agent_pack_service
 from agentsociety2.backend.services import experiment_registry
+from agentsociety2.backend.services.config_files import write_config_text
 from agentsociety2.backend.services.map_packages import (
     DEFAULT_MAP_ID,
     MapPackage,
@@ -373,15 +374,17 @@ def _write_env_values(values: dict[str, str]) -> None:
             out.append(line)
             continue
         key = line.split("=", 1)[0].strip()
-        if key in remaining:
-            out.append(f"{key}={remaining.pop(key)}")
+        if key in values:
+            # The shell uses the last assignment. Never leave an older key active.
+            if key in remaining:
+                out.append(f"{key}={remaining.pop(key)}")
         else:
             out.append(line)
     for key, value in remaining.items():
         if out and out[-1] != "":
             out.append("")
         out.append(f"{key}={value}")
-    path.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
+    write_config_text(path, "\n".join(out).rstrip() + "\n")
 
 
 def _write_model_env_values(values: dict[str, str]) -> None:

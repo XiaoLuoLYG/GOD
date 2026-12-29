@@ -689,3 +689,38 @@ def test_map_studio_recomputes_roads_while_preserving_manual_collision_overrides
         regenerated_anchors[regenerated.locations[1].id],
         regenerated_walkable,
     )
+
+
+@pytest.mark.parametrize("failure", ["fsync", "replace"])
+def test_image_settings_write_can_be_retried_after_disk_error(monkeypatch, tmp_path, failure):
+    _configure_tmp_god(monkeypatch, tmp_path)
+    path = tmp_path / ".env"
+    original = b"# keep this comment\nGOD_LLM_MODEL=local\nIMAGE_GEN_API_KEY=old\n"
+    path.write_bytes(original)
+    mode = path.stat().st_mode
+    submitted = {"IMAGE_GEN_API_BASE": "https://other.example/v1", "IMAGE_GEN_API_KEY": "new"}
+
+    def fail(*args):
+        assert path.read_bytes() == original
+        raise OSError("simulated write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(f"os.{failure}", fail)
+        with pytest.raises(HTTPException) as exc:
+            god_setup._write_image_env_values(submitted)
+    assert exc.value.status_code == 500
+    assert path.read_bytes() == original
+    assert not list(tmp_path.glob("*.tmp"))
+    god_setup._write_image_env_values(submitted)
+    assert path.stat().st_mode == mode
+    assert path.read_text().startswith("# keep this comment\nGOD_LLM_MODEL=local\n")
+    assert map_studio._image_env({})["IMAGE_GEN_API_KEY"] == "new"
+
+
+def test_repeated_env_keys_cannot_restore_a_previous_service_key(monkeypatch, tmp_path):
+    _configure_tmp_god(monkeypatch, tmp_path)
+    path = tmp_path / ".env"
+    path.write_text("IMAGE_GEN_API_BASE=https://old.example\nIMAGE_GEN_API_KEY=one\nIMAGE_GEN_API_KEY=two\n")
+    god_setup._write_image_env_values({"IMAGE_GEN_API_BASE": "https://new.example", "IMAGE_GEN_API_KEY": "new"})
+    for resolve in (map_studio._image_env, god_setup._resolve_image_config):
+        assert resolve({})["IMAGE_GEN_API_KEY"] == "new"
