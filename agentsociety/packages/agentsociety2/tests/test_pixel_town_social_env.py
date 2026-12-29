@@ -1,22 +1,35 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from contextlib import closing
+from datetime import datetime, timedelta
 import importlib.util
 import json
 from pathlib import Path
 import sqlite3
 
-from agentsociety2.backend.services import map_generation
+import pytest
 from PIL import Image
 
+from agentsociety2.backend.routers.live_experiments import LiveExperimentSession
+from agentsociety2.backend.services import map_generation
+from agentsociety2.env import RouterBase
+from agentsociety2.society.society import AgentSociety
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_ENV_PATH = _REPO_ROOT / "custom" / "envs" / "pixel_town_social_env.py"
-_SPEC = importlib.util.spec_from_file_location("pixel_town_social_env", _ENV_PATH)
-assert _SPEC is not None and _SPEC.loader is not None
-_MODULE = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(_MODULE)
-PixelTownSocialEnv = _MODULE.PixelTownSocialEnv
+
+
+def _load_custom_module(path: str):
+    source = _REPO_ROOT / "custom" / path
+    spec = importlib.util.spec_from_file_location(source.stem, source)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+PixelTownSocialEnv = _load_custom_module("envs/pixel_town_social_env.py").PixelTownSocialEnv
+ScriptedPixelTownAgent = _load_custom_module("agents/scripted_pixel_town_agent.py").ScriptedPixelTownAgent
 
 
 def _map_image_bytes() -> bytes:
@@ -337,6 +350,7 @@ def test_pixel_town_load_replay_tail_infers_legacy_path_index(tmp_path: Path) ->
 
         result = await env.load_replay_tail(db_path, 0)
         assert result["restored"] is True
+        assert result["tick_seconds"] is None
         restored = await env.observe_agent_with_inbox(1)
         assert restored["inbox_messages"] == [
             {"type": "group", "content": "群消息"},
@@ -489,6 +503,210 @@ def test_chat_log_is_authoritative_even_when_mailbox_keeps_old_messages(tmp_path
         assert env._step_communications == []
         receiver_after_step = await env.observe_agent(2)
         assert receiver_after_step["recent_messages"][-1]["content"] == "这一条本步发送"
+
+    asyncio.run(scenario())
+
+
+@pytest.fixture
+def live_town(tmp_path: Path):
+    manifest = _write_map_package(tmp_path)
+    start = datetime.fromisoformat("2026-05-31T08:20:00+08:00")
+
+    class OfflineRouter(RouterBase):
+        async def ask(self, *args, **kwargs):
+            raise AssertionError("Resuming a town should not call a model")
+
+    async def open_session(*, guest=False) -> tuple[LiveExperimentSession, PixelTownSocialEnv]:
+        session = LiveExperimentSession(
+            workspace_path=tmp_path, hypothesis_id="demo", experiment_id="1", default_tick=60
+        )
+        session.run_dir.mkdir(parents=True, exist_ok=True)
+        env = PixelTownSocialEnv(
+            agent_id_name_pairs=[[1, "阿莉"], [2, "老鲍"]],
+            initial_locations={"1": "park", "2": "park"},
+            map_manifest_path=str(manifest),
+        )
+        agent = ScriptedPixelTownAgent(
+            id=1,
+            profile={"name": "阿莉"},
+            script=[
+                {"event": "发出邀请", "direct_messages": [{"to": 2, "content": "只发一次"}]},
+                {"event": "一起散步"},
+            ],
+        )
+        agents = [agent]
+        if guest:
+            await env.add_agent(3, "小卡", "park")
+            agents.append(ScriptedPixelTownAgent(id=3, profile={"name": "小卡"}, script=[{"event": "到达"}]))
+        session.society = AgentSociety(
+            agents=agents, env_router=OfflineRouter([env]), start_t=start, run_dir=session.run_dir
+        )
+        await session.society.init()
+        await session.init()
+        return session, env
+
+    return start, open_session
+
+
+@pytest.mark.parametrize("last_tick", [None, 60, 1800], ids=["legacy", "default", "override"])
+def test_live_town_resume_preserves_clock_and_only_new_communications(
+    live_town, last_tick: int | None
+) -> None:
+    start, open_session = live_town
+
+    async def scenario() -> None:
+        session, env = await open_session()
+        try:
+            before = await session.run_step(tick=last_tick)
+        finally:
+            await session.stop()
+
+        db_path = session.run_dir / "sqlite.db"
+        if last_tick is None:
+            # Rows written before the additive schema migration have a NULL duration.
+            with closing(sqlite3.connect(db_path)) as conn:
+                conn.execute("UPDATE pixel_town_social_env_state SET tick_seconds = NULL")
+                conn.commit()
+
+        resumed, env = await open_session()
+        try:
+            status = resumed.to_status()
+            assert status.step_count == before.step_count == 1
+            assert status.simulation_time == before.simulation_time
+            inbox = (await env.observe_agent_with_inbox(2))["inbox_messages"]
+            assert [message["content"] for message in inbox] == ["只发一次"]
+            assert inbox[0]["timestamp"] == start.isoformat()
+            assert (await env.send_message(2, 1, "收到"))["ok"]
+            reply = (await env.observe_agent_with_inbox(1))["inbox_messages"][-1]
+            assert reply["timestamp"] == before.simulation_time
+            after = await resumed.run_step()
+            expected_time = start + timedelta(seconds=(last_tick or 60) + 60)
+            assert after.simulation_time == env.t.isoformat() == expected_time.isoformat()
+        finally:
+            await resumed.stop()
+
+        with closing(sqlite3.connect(db_path)) as conn:
+            rows = conn.execute(
+                "SELECT latest_communications, tick_seconds, latest_event "
+                "FROM pixel_town_social_env_state ORDER BY step"
+            ).fetchall()
+        assert [row[1] for row in rows] == [last_tick, 60]
+        assert [row[2] for row in rows] == ["发出邀请", "一起散步"]
+        assert [[item["content"] for item in json.loads(row[0])] for row in rows] == [
+            ["只发一次"],
+            ["收到"],
+        ]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("completed", [0, 1])
+@pytest.mark.parametrize("failure", ["sqlite", "legacy"])
+def test_interrupted_town_frame_does_not_advance_clock_or_script(live_town, completed, failure):
+    from sqlalchemy.exc import IntegrityError
+
+    start, open_session = live_town
+
+    async def scenario():
+        session, env = await open_session()
+        db = session.run_dir / "sqlite.db"
+        try:
+            if completed:
+                await session.run_step(tick=60)
+            assert env._state_tables_registered
+            if failure == "sqlite":
+                with closing(sqlite3.connect(db)) as conn:
+                    conn.execute(
+                        "CREATE TRIGGER reject_frame BEFORE INSERT ON pixel_town_social_env_state "
+                        "BEGIN SELECT RAISE(ABORT, 'frame failed'); END"
+                    )
+                with pytest.raises(IntegrityError, match="frame failed"):
+                    await session.run_step(tick=1800)
+            else:
+                await session.run_step(tick=1800)
+        finally:
+            await session.stop()
+
+        with closing(sqlite3.connect(db)) as conn, conn:
+            if failure == "sqlite":
+                conn.execute("DROP TRIGGER reject_frame")
+                assert conn.execute(
+                    "SELECT COUNT(*) FROM pixel_town_social_agent_state"
+                ).fetchone()[0] == completed * 2
+            else:
+                # Older writers committed the residents first and could exit here.
+                conn.execute("DELETE FROM pixel_town_social_env_state WHERE step = ?", (completed,))
+
+        resumed, env = await open_session()
+        try:
+            state = resumed.to_status()
+            assert state.step_count == completed
+            assert state.simulation_time == (start + timedelta(seconds=60 * completed)).isoformat()
+            assert resumed.society._agents[0]._step_index == completed
+            await resumed.run_step()
+            with closing(sqlite3.connect(db)) as conn:
+                events = conn.execute(
+                    "SELECT latest_event FROM pixel_town_social_env_state ORDER BY step"
+                ).fetchall()
+                assert events == [("发出邀请",), ("一起散步",)][:completed + 1]
+                assert conn.execute(
+                    "SELECT COUNT(*) FROM pixel_town_social_agent_state"
+                ).fetchone()[0] == 2 * (completed + 1)
+        finally:
+            await resumed.stop()
+
+    asyncio.run(scenario())
+
+
+def test_resume_counts_only_frames_a_late_resident_participated_in(live_town):
+    _, open_session = live_town
+
+    async def scenario():
+        for expected in ([0], [1, 0], [2, 1]):
+            session, _ = await open_session(guest=len(expected) == 2)
+            try:
+                assert [agent._step_index for agent in session.society._agents] == expected
+                await session.run_step()
+            finally:
+                await session.stop()
+
+    asyncio.run(scenario())
+
+
+def test_resume_keeps_unread_mail_beyond_the_five_message_preview(live_town):
+    _, open_session = live_town
+
+    async def scenario():
+        session, env = await open_session()
+        try:
+            for i in range(6):
+                await env.send_message(1, 2, str(i))
+            await session.run_step()
+            before = (await env.observe_agent_with_inbox(2))["inbox_messages"]
+            assert len(before) == 7
+        finally:
+            await session.stop()
+
+        resumed, env = await open_session()
+        try:
+            assert (await env.observe_agent(2))["recent_messages"] == before[-5:]
+            assert (await env.receive_messages(2))["messages"] == before
+            await resumed.run_step()
+        finally:
+            await resumed.stop()
+
+        again, env = await open_session()
+        try:
+            assert (await env.receive_messages(2))["messages"] == []
+            with closing(sqlite3.connect(again.run_dir / "sqlite.db")) as conn:
+                assert conn.execute(
+                    "SELECT step, overflow FROM pixel_town_social_inbox_checkpoint"
+                ).fetchall() == [(1, "{}")]
+                assert not conn.execute(
+                    "SELECT 1 FROM replay_dataset_catalog WHERE table_name = 'pixel_town_social_inbox_checkpoint'"
+                ).fetchone()
+        finally:
+            await again.stop()
 
     asyncio.run(scenario())
 
