@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
+from collections.abc import Iterator
 from dataclasses import dataclass
 import json
 from pathlib import Path, PureWindowsPath
@@ -141,14 +141,13 @@ def import_experiment_pack_zip(
         target = workspace_root / f"hypothesis_{hypothesis_id}" / f"experiment_{experiment_id}"
         with package_archives.staged_install(
             target, overwrite=overwrite, guard=guard, conflict=f"ExperimentPack already exists: {hypothesis_id}/{experiment_id}",
+            dependencies=_missing_dependencies(package_path, agentsociety_root=agentsociety_root),
         ) as incoming:
             _copy_experiment_without_run(package_path, incoming)
             installed = preview_experiment_pack(incoming)
             if not installed.ok:
                 raise ValueError(f"Imported ExperimentPack is invalid: {installed.validation.errors}")
             display_name = str(_load_context(incoming).get("title") or hypothesis_id)
-            if agentsociety_root is not None:
-                _install_dependencies(package_path, agentsociety_root=agentsociety_root)
     warnings = tuple(dict.fromkeys([*preview.validation.warnings, *installed.validation.warnings]))
     return ExperimentPackPreview(
         hypothesis_id=hypothesis_id,
@@ -194,7 +193,11 @@ def _stage_dependencies(package_path: Path, *, agentsociety_root: Path) -> None:
             shutil.copytree(pack.package_path, target)
 
 
-def _install_dependencies(package_path: Path, *, agentsociety_root: Path) -> None:
+def _missing_dependencies(
+    package_path: Path, *, agentsociety_root: Path | None,
+) -> Iterator[tuple[Path, Path]]:
+    if agentsociety_root is None:
+        return
     pending: dict[Path, map_packages.MapPackage | agent_packs.AgentPack] = {}
     for maps_dir in (package_path / "dependencies" / "maps", package_path / "maps"):
         if not maps_dir.exists():
@@ -217,17 +220,11 @@ def _install_dependencies(package_path: Path, *, agentsociety_root: Path) -> Non
             target = agent_packs.agent_packs_root(agentsociety_root) / package.pack_id
             pending.setdefault(target, package)
 
-    # A retry skips installed dependencies. Finish every copy before exposing any of them.
-    with ExitStack() as installs:
-        for target, dependency in pending.items():
-            if target.exists():
-                continue
-            if not dependency.validation.ok:
-                raise ValueError(f"Invalid dependency {target.name}: {dependency.validation.errors}")
-            incoming = installs.enter_context(package_archives.staged_install(
-                target, overwrite=False, conflict=f"Dependency already exists: {target.name}",
-            ))
-            shutil.copytree(dependency.package_path, incoming)
+    for target in package_archives.missing_dependency_targets(pending):
+        dependency = pending[target]
+        if not dependency.validation.ok:
+            raise ValueError(f"Invalid dependency {target.name}: {dependency.validation.errors}")
+        yield dependency.package_path, target
 
 
 def _load_init_config(package_path: Path) -> dict[str, Any]:

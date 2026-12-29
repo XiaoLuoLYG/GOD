@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from hashlib import blake2b
 from pathlib import Path
@@ -21,7 +21,7 @@ IGNORED_ARCHIVE_PREFIXES = ("__MACOSX/",)
 _install_lock = Lock()
 
 
-def destination_stamp(path: Path) -> bytes | None:
+def destination_stamp(path: Path, *, moved_root: bool = False) -> bytes | None:
     """Fingerprint nested file versions without reading replay or asset contents."""
     try:
         root = path.lstat()
@@ -35,7 +35,8 @@ def destination_stamp(path: Path) -> bytes | None:
             current, info = pending.pop()
             version = (
                 str(current.relative_to(path)), info.st_dev, info.st_ino, info.st_mode,
-                info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+                # Moving a prepared directory changes its own ctime on POSIX.
+                info.st_size, info.st_mtime_ns, None if moved_root and current == path else info.st_ctime_ns,
             )
             digest.update(repr(version).encode("utf-8", "surrogatepass"))
             # lstat skips symlink targets. Junctions on Windows are reparse points.
@@ -51,6 +52,37 @@ def destination_stamp(path: Path) -> bytes | None:
 InstallGuard = Callable[[Path, bytes | None], None]
 
 
+def missing_dependency_targets(targets: Iterable[Path]) -> list[Path]:
+    # A concurrent install may still roll back a dependency that is briefly visible.
+    with _install_lock:
+        return [target for target in targets if not target.exists()]
+
+
+@contextmanager
+def _stage_dependencies(
+    dependencies: Iterable[tuple[Path, Path]],
+) -> Iterator[list[tuple[Path, Path, bytes]]]:
+    """Copy missing assets on their target filesystems before the final experiment check."""
+    with ExitStack() as cleanup:
+        prepared = []
+        for source, target in dependencies:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            work = Path(tempfile.mkdtemp(prefix=".god-install-", dir=target.parent))
+            cleanup.callback(shutil.rmtree, work, ignore_errors=True)
+            incoming = shutil.copytree(source, work / "incoming")
+            stamp = destination_stamp(incoming, moved_root=True)
+            if stamp is None:
+                raise FileNotFoundError(incoming)
+            prepared.append((incoming, target, stamp))
+        yield prepared
+
+
+def _withdraw_dependency(target: Path, staged: Path, stamp: bytes) -> None:
+    # Leave a replacement or a local edit alone, even if the experiment failed to install.
+    if destination_stamp(target, moved_root=True) == stamp:
+        target.rename(staged)
+
+
 @contextmanager
 def staged_install(
     target: Path,
@@ -58,6 +90,7 @@ def staged_install(
     overwrite: bool,
     conflict: str,
     guard: InstallGuard | None = None,
+    dependencies: Iterable[tuple[Path, Path]] = (),
 ) -> Iterator[Path]:
     """Prepare a package on the destination filesystem before replacing an existing directory."""
     def identity() -> bytes | None:
@@ -82,14 +115,20 @@ def staged_install(
     try:
         yield incoming
         # Serialize the final check and moves, never package copying or validation.
-        with _install_lock:
+        with _stage_dependencies(dependencies) as prepared, _install_lock, ExitStack() as undo:
             if identity() != original:
                 raise FileExistsError(conflict)
+            for staged, destination, stamp in prepared:
+                if destination.exists() or destination.is_symlink():
+                    raise FileExistsError(f"Dependency already exists: {destination.name}")
+                staged.rename(destination)
+                undo.callback(_withdraw_dependency, destination, staged, stamp)
             if original is not None:
                 target.rename(previous)
             try:
                 incoming.rename(target)
                 installed = True
+                undo.pop_all()
             except BaseException:
                 if original is not None:
                     try:
