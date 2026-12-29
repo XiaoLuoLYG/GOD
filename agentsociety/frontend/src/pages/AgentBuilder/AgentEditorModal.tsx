@@ -1449,7 +1449,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_model: event.target.value }))}
                                 />
                             </Form.Item>
-                            <Form.Item label="IMAGE_GEN_API_KEY">
+                            <Form.Item label="IMAGE_GEN_API_KEY" extra={copy('imageKeyHint')}>
                                 <Input.Password
                                     value={imageConfig.image_api_key}
                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_key: event.target.value }))}

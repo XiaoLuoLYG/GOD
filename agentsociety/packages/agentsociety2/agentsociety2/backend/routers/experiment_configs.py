@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from agentsociety2.backend.routers.god_setup import _workspace_path
+from agentsociety2.backend.services.config_files import write_config_text
 from agentsociety2.backend.services.map_packages import load_map_package, safe_resolve
 from agentsociety2.society.launch_config import launch_map_id
 from agentsociety2.society.models import InitConfig
@@ -145,6 +146,12 @@ def _load_init_config(config_path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="init_config.json must contain a JSON object")
     return data
+
+
+def _write_init_config(config_path: Path, config: dict[str, Any]) -> None:
+    """Publish a complete config without truncating the one a live session may read."""
+    content = json.dumps(config, indent=2, ensure_ascii=False) + "\n"
+    write_config_text(config_path, content)
 
 
 def _load_experiment_context(config_path: Path, config: dict[str, Any]) -> dict[str, Any] | None:
@@ -576,7 +583,7 @@ async def put_init_config(
     experiment = _experiment_path(workspace_path, hypothesis_id, experiment_id)
     response = _config_response(config_path, validated, experiment)
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(json.dumps(validated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _write_init_config(config_path, validated)
     return response
 
 
@@ -625,7 +632,7 @@ async def apply_agents(
 
     warnings = _sync_agent_id_name_pairs(config) if request.sync_agent_id_name_pairs else []
     validated = _validate_init_config(config)
-    config_path.write_text(json.dumps(validated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _write_init_config(config_path, validated)
     return ApplyAgentsResponse(
         config=validated,
         path=str(config_path),

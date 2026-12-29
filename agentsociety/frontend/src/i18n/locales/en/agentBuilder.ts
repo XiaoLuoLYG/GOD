@@ -125,6 +125,7 @@ export default {
         spriteRequiredBeforeSave: 'Generate a role image from the selected reference photo before saving.',
         locationRequired: 'Choose a valid starting location before saving this agent.',
         locationUnavailable: 'This map has no available locations yet. Add locations in Map Studio before saving agents.',
+        imageKeyHint: 'Leave blank to reuse the saved key for this service. Enter a new key if the host, port or protocol changes.',
         generateSprite: 'Generate Role Image',
         generate: 'Generate options',
         generated: 'Candidate options generated.',
