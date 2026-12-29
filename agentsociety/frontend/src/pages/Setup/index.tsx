@@ -3,9 +3,11 @@ import {
     Alert,
     Button,
     Card,
+    Checkbox,
     Col,
     Divider,
     Form,
+    Grid,
     Input,
     InputNumber,
     Modal,
@@ -123,6 +125,7 @@ type SetupStatus = {
     } | null;
     can_resume_current?: boolean;
     setup_mode?: boolean;
+    launcher_platform?: 'windows' | 'posix';
     default_experiment?: {
         key?: string;
         label?: string;
@@ -143,6 +146,7 @@ type SetupStatus = {
         experiment_id: string;
         workspace_path: string;
         config_exists: boolean;
+        agent_count?: number | null;
         replay_db_exists?: boolean;
         public_slug?: string;
         image?: string;
@@ -174,6 +178,8 @@ type CompleteRoleVisualsResponse = {
     completed_count: number;
     failed_count: number;
 };
+
+type BuiltInExperiment = NonNullable<SetupStatus['default_experiments']>[number];
 
 type LatestDraftPayload = {
     generated_at?: string;
@@ -406,6 +412,7 @@ export default function SetupPage() {
         () => defaultBasicsForLanguage(i18n.language),
         [i18n.language]
     );
+    const screens = Grid.useBreakpoint();
     const [messageApi, messageContextHolder] = message.useMessage();
     const [status, setStatus] = useState<SetupStatus | null>(null);
     const [restoredPendingLaunch] = useState(readPendingLaunch);
@@ -418,11 +425,12 @@ export default function SetupPage() {
     const [checkingCodex, setCheckingCodex] = useState(false);
     const [testingConnection, setTestingConnection] = useState(false);
     const [connectionResult, setConnectionResult] = useState<ConnectionResult | null>(null);
+    const [acceptFailedTest, setAcceptFailedTest] = useState(false);
+    const [modelEdited, setModelEdited] = useState(false);
     const [generating, setGenerating] = useState(false);
     const [publishing, setPublishing] = useState(false);
     const [builtinModalOpen, setBuiltinModalOpen] = useState(false);
     const [startingBuiltin, setStartingBuiltin] = useState<string | null>(null);
-    const [builtinAgentCounts, setBuiltinAgentCounts] = useState<Record<string, number>>({});
     const [latestDraftAvailable, setLatestDraftAvailable] = useState(false);
     const [launchPending, setLaunchPending] = useState<PendingLaunch | null>(restoredPendingLaunch);
     const [packageImportOpen, setPackageImportOpen] = useState<false | 'map' | 'experiment'>(false);
@@ -440,7 +448,12 @@ export default function SetupPage() {
     const [agentInitialValues, setAgentInitialValues] = useState<AgentFormValues | null>(null);
     const [modelForm] = Form.useForm<ModelForm>();
     const modelBusy = loadingStatus || testingConnection || savingModel;
-    const saveDisabled = !!launchPending || modelBusy || !status;
+    const testFailed = !!connectionResult && (connectionResult.model !== 'connected'
+        || (!!connectionResult.codex && connectionResult.codex !== 'connected'));
+    const saveDisabled = !!launchPending || modelBusy || !status || (testFailed && !acceptFailedTest);
+    const canUseSavedModel = !modelEdited && !testFailed && status?.model_config.GOD_LLM_API_KEY?.configured
+        && status.model_config.GOD_LLM_MODEL?.configured;
+    const windows = status?.launcher_platform === 'windows';
     const selectedRuntime = Form.useWatch('GOD_AGENT_BACKEND', modelForm);
     const hideConfiguredServiceSettings = selectedRuntime === 'codex'
         && status?.model_config.GOD_LLM_API_KEY?.configured
@@ -513,6 +526,8 @@ export default function SetupPage() {
             setStatus(payload);
             setCodexStatus(payload.codex_status || null);
             setConnectionResult(null);
+            setAcceptFailedTest(false);
+            setModelEdited(false);
             const storedBasics = basicsRef.current;
             const defaultMapId = localizedDefaultBasics.map_id || 'the_ville';
             const selectedMapId = payload.selected_map_id || defaultMapId;
@@ -529,6 +544,8 @@ export default function SetupPage() {
                 basicsForm.setFieldsValue({ map_id: selectedMapId });
             }
             modelForm.setFieldsValue({
+                GOD_LLM_API_KEY: '',
+                GOD_EMBEDDING_API_KEY: '',
                 GOD_LLM_API_BASE: payload.model_config.GOD_LLM_API_BASE?.value || 'https://api.openai.com/v1',
                 GOD_LLM_MODEL: payload.model_config.GOD_LLM_MODEL?.value || '',
                 GOD_EMBEDDING_API_BASE: payload.model_config.GOD_EMBEDDING_API_BASE?.value || '',
@@ -570,6 +587,13 @@ export default function SetupPage() {
     }, [draft]);
 
     useEffect(() => {
+        const previous = document.title;
+        document.title = t('setup.header.title');
+        return () => { document.title = previous; };
+    }, [t]);
+
+    useEffect(() => {
+        window.scrollTo(0, 0);
         if (currentStep === 2) {
             basicsForm.setFieldsValue(basicsValues);
         }
@@ -589,35 +613,45 @@ export default function SetupPage() {
         }
     };
 
+    const validateModel = async () => modelForm.validateFields().catch(({ errorFields }) => {
+        const first = errorFields?.[0]?.name;
+        if (first) modelForm.scrollToField(first, { block: 'center', focus: true });
+        return null;
+    });
+
     const testConnection = async () => {
+        const values = await validateModel();
+        if (!values) return;
+        setAcceptFailedTest(false);
         setConnectionResult(null);
         setTestingConnection(true);
         try {
             const result = await fetchJson<ConnectionResult>('/api/v1/god/setup/test-connection', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(cleanModelValues(modelForm.getFieldsValue())),
+                body: JSON.stringify(cleanModelValues(values)),
             });
             setConnectionResult(result);
         } catch {
-            messageApi.error(copy('model.connectionRequestFailed'));
+            setConnectionResult({ model: 'request_failed', codex: null });
         } finally {
             setTestingConnection(false);
         }
     };
 
     const saveModelConfig = async (resumeCurrent = false) => {
-        const values = await modelForm.validateFields().catch(() => null);
+        if (saveDisabled) return;
+        const values = await validateModel();
         if (!values) return;
-        if (!values.GOD_LLM_API_KEY?.trim() && !status?.model_config.GOD_LLM_API_KEY?.configured) {
-            messageApi.warning(copy('messages.apiKeyRequired'));
-            return;
-        }
         setSavingModel(true);
         try {
             const payload = await persistModelConfig(values);
             setStatus(payload);
             setCodexStatus(payload.codex_status || null);
+            modelForm.setFieldsValue({ GOD_LLM_API_KEY: '', GOD_EMBEDDING_API_KEY: '' });
+            setModelEdited(false);
+            setAcceptFailedTest(false);
+            setConnectionResult(null);
             if (resumeCurrent) {
                 if (!payload.model_config.GOD_LLM_API_KEY?.configured) {
                     messageApi.warning(copy('messages.apiKeyRequired'));
@@ -782,6 +816,13 @@ export default function SetupPage() {
     };
 
     const goToStep = async (targetStep: number) => {
+        if (currentStep === 0 && targetStep > 0) {
+            if (modelBusy) return;
+            if (modelEdited || testFailed) {
+                messageApi.warning(copy('model.saveFirst'));
+                return;
+            }
+        }
         if (targetStep !== currentStep) {
             abandonPendingLaunch();
         }
@@ -821,30 +862,27 @@ export default function SetupPage() {
         }
     };
 
-    const builtinAgentCountFor = (key: string) => {
-        const selected = builtinAgentCounts[key];
-        const fallback = basicsRef.current.agent_count || 10;
-        const value = selected ?? fallback;
-        if (!Number.isFinite(value)) {
-            return fallback;
-        }
-        return Math.min(50, Math.max(1, Math.round(value)));
-    };
-
-    const startBuiltinExperiment = async (key: string) => {
+    const startBuiltinExperiment = async (item: BuiltInExperiment) => {
         if (!status?.model_config.GOD_LLM_API_KEY?.configured || !status.model_config.GOD_LLM_MODEL?.configured) {
             setBuiltinModalOpen(false);
             setCurrentStep(0);
             messageApi.warning(copy('messages.saveModelBeforeLaunch'));
             return;
         }
-        setStartingBuiltin(key);
+        setStartingBuiltin(item.key);
         try {
-            const result = await fetchJson<LaunchResult>('/api/v1/god/setup/start-default', {
+            const response = await fetchCustom('/api/v1/god/setup/start-default', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ experiment_key: key }),
+                body: JSON.stringify({ experiment_key: item.key, expected_agent_count: item.agent_count }),
             });
+            if (response.status === 409) {
+                messageApi.warning(copy('choice.rosterChanged'));
+                await loadStatus();
+                return;
+            }
+            if (!response.ok) throw new Error(await response.text());
+            const result = await response.json() as LaunchResult;
             setBuiltinModalOpen(false);
             completeLaunch(result, true, 0);
         } catch (error) {
@@ -854,14 +892,11 @@ export default function SetupPage() {
         }
     };
 
-    const openBuiltinFromScratch = (
-        item: NonNullable<SetupStatus['default_experiments']>[number],
-    ) => {
+    const openBuiltinFromScratch = (item: BuiltInExperiment) => {
         abandonPendingLaunch();
         const normalized = syncBasicsValues({
             ...basicsRef.current,
             map_id: item.map_id,
-            agent_count: builtinAgentCountFor(item.key),
         });
         basicsForm.setFieldsValue(normalized);
         setBuiltinModalOpen(false);
@@ -1190,6 +1225,7 @@ export default function SetupPage() {
         {
             title: copy('edit.table.actions'),
             width: 104,
+            fixed: 'right',
             render: (_, record) => (
                 <Space size={6}>
                     <Tooltip title={copy('edit.table.editAgent')}>
@@ -1223,22 +1259,40 @@ export default function SetupPage() {
                 showIcon
                 message={copy('model.notice')}
                 description={(
-                    <Space wrap size={[18, 4]}>
-                        {(['kev', 'god-town'] as const).map(slug => (
-                            <a
-                                key={slug}
-                                href={`https://xiaoluolyg.github.io/GOD/replays/${slug}/?lang=${i18n.language?.startsWith('zh') ? 'zh' : 'en'}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                            >
-                                {copy(slug === 'kev' ? 'model.kev' : 'model.replay')}
-                            </a>
-                        ))}
-                    </Space>
+                    <>
+                        <Space wrap size={[18, 4]}>
+                            {(['kev', 'god-town'] as const).map(slug => (
+                                <a
+                                    key={slug}
+                                    href={`https://xiaoluolyg.github.io/GOD/replays/${slug}/?lang=${i18n.language?.startsWith('zh') ? 'zh' : 'en'}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    {copy(slug === 'kev' ? 'model.kev' : 'model.replay')}
+                                </a>
+                            ))}
+                        </Space>
+                        <details className="setup-offline">
+                            <summary>{copy('model.offline')}</summary>
+                            <div>{copy('model.offlineHint')}</div>
+                            <Text code copyable>{windows ? 'py scripts/preview.py' : 'python3 scripts/preview.py'}</Text>
+                        </details>
+                    </>
                 )}
                 style={{ marginBottom: 18 }}
             />
-            <Form form={modelForm} layout="vertical" disabled={modelBusy} onValuesChange={() => setConnectionResult(null)}>
+            <Form
+                form={modelForm}
+                layout="vertical"
+                disabled={modelBusy}
+                onValuesChange={changed => {
+                    setModelEdited(true);
+                    if (Object.keys(changed).some(key => key.startsWith('GOD_LLM_') || key === 'GOD_AGENT_BACKEND')) {
+                        setAcceptFailedTest(false);
+                        setConnectionResult(testFailed ? { model: 'edited', codex: null } : null);
+                    }
+                }}
+            >
                 <Form.Item
                     name="GOD_AGENT_BACKEND"
                     label={copy('model.residentRuntime')}
@@ -1291,6 +1345,9 @@ export default function SetupPage() {
                             <Form.Item
                                 name="GOD_LLM_API_KEY"
                                 label={formLabel(copy('model.apiKey'), copy('model.apiKeyTooltip'))}
+                                rules={status?.model_config.GOD_LLM_API_KEY?.configured ? [] : [
+                                    { required: true, whitespace: true, message: copy('messages.apiKeyRequired') },
+                                ]}
                             >
                                 <Input.Password placeholder={status?.model_config.GOD_LLM_API_KEY?.configured ? copy('model.apiKeyConfiguredPlaceholder') : copy('model.apiKeyPlaceholder')} />
                             </Form.Item>
@@ -1299,7 +1356,7 @@ export default function SetupPage() {
                             <Form.Item
                                 name="GOD_LLM_API_BASE"
                                 label={formLabel(copy('model.apiBase'), copy('model.apiBaseTooltip'))}
-                                rules={[{ required: true }]}
+                                rules={[{ required: true, whitespace: true, message: copy('model.connectionModel.invalid_base') }]}
                             >
                                 <Input />
                             </Form.Item>
@@ -1308,7 +1365,7 @@ export default function SetupPage() {
                             <Form.Item
                                 name="GOD_LLM_MODEL"
                                 label={formLabel(copy('model.modelName'), copy('model.modelTooltip'))}
-                                rules={[{ required: true, message: copy('model.modelRequired') }]}
+                                rules={[{ required: true, whitespace: true, message: copy('model.modelRequired') }]}
                             >
                                 <Input placeholder={copy('model.modelPlaceholder')} />
                             </Form.Item>
@@ -1363,10 +1420,18 @@ export default function SetupPage() {
             {connectionResult && (
                 <Alert
                     showIcon
-                    type={connectionResult.model === 'connected' && (!connectionResult.codex || connectionResult.codex === 'connected')
-                        ? 'success' : 'warning'}
-                    message={copy(`model.connectionModel.${connectionResult.model}`)}
-                    description={connectionResult.codex && copy(`model.connectionCodex.${connectionResult.codex}`)}
+                    type={testFailed ? 'warning' : 'success'}
+                    message={copy('model.connectionModel.' + connectionResult.model)}
+                    description={(
+                        <Space direction="vertical" size={4}>
+                            {connectionResult.codex && copy('model.connectionCodex.' + connectionResult.codex)}
+                            {testFailed && (
+                                <Checkbox checked={acceptFailedTest} onChange={e => setAcceptFailedTest(e.target.checked)}>
+                                    {copy('model.acceptFailedTest')}
+                                </Checkbox>
+                            )}
+                        </Space>
+                    )}
                     style={{ marginBottom: 16 }}
                 />
             )}
@@ -1379,9 +1444,21 @@ export default function SetupPage() {
                         {copy('model.resumeCurrent')}
                     </Button>
                 )}
-                <Button icon={<SaveOutlined />} loading={savingModel} disabled={saveDisabled} onClick={() => void saveModelConfig()}>
-                    {copy('model.save')}
-                </Button>
+                {canUseSavedModel ? (
+                    <Button disabled={saveDisabled} onClick={() => void goToStep(1)}>
+                        {copy('model.useSaved')}
+                    </Button>
+                ) : (
+                    <Button
+                        type={status?.setup_mode && status.can_resume_current ? 'default' : 'primary'}
+                        icon={<SaveOutlined />}
+                        loading={savingModel}
+                        disabled={saveDisabled}
+                        onClick={() => void saveModelConfig()}
+                    >
+                        {copy('model.save')}
+                    </Button>
+                )}
                 {status && (
                     <Tag>
                         {status.model_config.GOD_LLM_API_KEY?.configured
@@ -1394,6 +1471,16 @@ export default function SetupPage() {
         </Card>
     );
 
+    const switchHelp = status && !status.setup_mode && (
+        <Alert
+            type="info"
+            showIcon
+            message={copy('choice.quickStartTerminal')}
+            description={<Text code copyable>{windows ? '.\\scripts\\god.cmd configure' : './scripts/god.sh configure'}</Text>}
+            style={{ marginBottom: 12 }}
+        />
+    );
+
     const renderBuiltInExperimentModal = () => (
         <Modal
             title={copy('choice.builtinModalTitle')}
@@ -1402,9 +1489,8 @@ export default function SetupPage() {
             footer={null}
             width="min(860px, 92vw)"
         >
-            {!status?.setup_mode && (
-                <Alert type="info" showIcon message={copy('choice.quickStartTerminal')} style={{ marginBottom: 12 }} />
-            )}
+            {switchHelp}
+            <Paragraph>{copy('choice.rosterHint')}</Paragraph>
             <div className="setup-built-in-list">
                 {(status?.default_experiments || []).map((item) => (
                     <div className="setup-built-in-item" key={item.key}>
@@ -1414,41 +1500,26 @@ export default function SetupPage() {
                                 <Tag>{mapDisplayName((status?.maps || []).find((map) => map.map_id === item.map_id), item.map_id)}</Tag>
                             </Space>
                             <Text type="secondary">{defaultExperimentDescription(item)}</Text>
-                            {status?.setup_mode && (
-                                <Button
-                                    type="primary"
-                                    icon={<PlayCircleOutlined />}
-                                    disabled={!item.config_exists || !!launchPending || (!!startingBuiltin && startingBuiltin !== item.key)}
-                                    loading={startingBuiltin === item.key}
-                                    onClick={() => void startBuiltinExperiment(item.key)}
-                                >
-                                    {copy('choice.quickStart')}
-                                </Button>
-                            )}
-                            <Space wrap align="end">
-                                <div>
-                                    <Text type="secondary">{copy('basics.agentCount')}</Text>
-                                    <InputNumber
-                                        min={1}
-                                        max={50}
-                                        precision={0}
-                                        value={builtinAgentCountFor(item.key)}
-                                        aria-label={copy('basics.agentCount')}
-                                        style={{ width: 88, display: 'block', marginTop: 4 }}
-                                        onChange={(value) => {
-                                            const next = Number(value);
-                                            setBuiltinAgentCounts((current) => ({
-                                                ...current,
-                                                [item.key]: Number.isFinite(next)
-                                                    ? Math.min(50, Math.max(1, Math.round(next)))
-                                                    : builtinAgentCountFor(item.key),
-                                            }));
-                                        }}
-                                    />
-                                </div>
+                            <Space wrap>
+                                {!item.config_exists || (item.agent_count !== undefined && !item.agent_count) ? (
+                                    <Text type="warning">{copy('choice.rosterUnavailable')}</Text>
+                                ) : status?.setup_mode ? (
+                                    <Button
+                                        type="primary"
+                                        icon={<PlayCircleOutlined />}
+                                        disabled={!!launchPending || (!!startingBuiltin && startingBuiltin !== item.key)}
+                                        loading={startingBuiltin === item.key}
+                                        onClick={() => void startBuiltinExperiment(item)}
+                                    >
+                                        {copy('choice.quickStart')}
+                                        {item.agent_count !== undefined && ' · ' + copy('choice.residents', { count: item.agent_count })}
+                                    </Button>
+                                ) : item.agent_count !== undefined && (
+                                    <Tag>{copy('choice.residents', { count: item.agent_count })}</Tag>
+                                )}
                                 <Button
                                     icon={<EditOutlined />}
-                                    disabled={!item.config_exists || !!launchPending || !!startingBuiltin}
+                                    disabled={!!launchPending || !!startingBuiltin}
                                     onClick={() => openBuiltinFromScratch(item)}
                                 >
                                     {copy('choice.openDefault')}
@@ -1463,13 +1534,15 @@ export default function SetupPage() {
 
     const renderExperimentChoiceStep = () => (
         <Card className="setup-card" title={<Space><ExperimentOutlined />{copy('choice.title')}</Space>}>
-            <Alert
-                type="info"
-                showIcon
-                message={copy('choice.notice')}
-                description={copy('choice.description')}
-                style={{ marginBottom: 18 }}
-            />
+            {switchHelp || (
+                <Alert
+                    type="info"
+                    showIcon
+                    message={copy('choice.notice')}
+                    description={copy('choice.description')}
+                    style={{ marginBottom: 18 }}
+                />
+            )}
             <div className="setup-choice-grid">
                 <div className="setup-choice-panel">
                     <Space direction="vertical" size={10} style={{ width: '100%' }}>
@@ -1656,7 +1729,7 @@ export default function SetupPage() {
                     style={{ marginBottom: 16 }}
                 />
             )}
-            <Space>
+            <Space wrap>
                 <Button onClick={() => setCurrentStep(1)}>{copy('basics.back')}</Button>
                 <Button
                     type="primary"
@@ -1729,7 +1802,7 @@ export default function SetupPage() {
                 )}
                 style={{ marginBottom: 16 }}
             />
-            <Space>
+            <Space wrap>
                 <Button onClick={() => setCurrentStep(2)}>{copy('generate.back')}</Button>
                 <Button
                     disabled={!draft && !latestDraftAvailable}
@@ -1829,6 +1902,7 @@ export default function SetupPage() {
                                     <Table
                                         rowKey="agent_id"
                                         columns={agentColumns}
+                                        scroll={{ x: 1160 }}
                                         dataSource={draft.init_config.agents}
                                         pagination={{ pageSize: 8 }}
                                     />
@@ -1900,7 +1974,7 @@ export default function SetupPage() {
                     ]}
                 />
                 <Divider />
-                <Space>
+                <Space wrap>
                     <Button onClick={() => setCurrentStep(3)}>{copy('edit.backToGenerate')}</Button>
                     <Button
                         type="primary"
@@ -2023,7 +2097,19 @@ export default function SetupPage() {
                     </Space>
                 </div>
                 <Card className="setup-step-card" variant="borderless">
-                    <Steps current={currentStep} items={stepItems} onChange={(nextStep) => { void goToStep(nextStep); }} />
+                    {screens.md === false ? (
+                        <Select
+                            aria-label={copy('steps.nav')}
+                            value={currentStep}
+                            style={{ width: '100%' }}
+                            onChange={next => void goToStep(next)}
+                            options={stepItems.map(({ title }, value) => ({
+                                value, label: [value + 1, '/', stepItems.length, title].join(' '),
+                            }))}
+                        />
+                    ) : (
+                        <Steps current={currentStep} items={stepItems} onChange={next => void goToStep(next)} />
+                    )}
                 </Card>
                 {launchPending && (
                     <LaunchNotice

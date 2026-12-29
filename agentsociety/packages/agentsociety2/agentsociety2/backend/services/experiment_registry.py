@@ -109,6 +109,18 @@ def experiment_path(workspace_path: Path, entry: dict[str, Any]) -> Path:
     )
 
 
+def configured_agent_count(workspace_path: Path, config_path: Path) -> int | None:
+    """Count the saved roster without returning any resident data to Setup."""
+    try:
+        if not config_path.resolve().is_relative_to(workspace_path.resolve()) or not config_path.is_file():
+            return None
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, RuntimeError, ValueError):
+        return None
+    agents = config.get("agents") if isinstance(config, dict) else None
+    return len(agents) if isinstance(agents, list) else None
+
+
 def status_entries(workspace_path: Path) -> list[dict[str, Any]]:
     values: list[dict[str, Any]] = []
     for entry in load_registry_entries(workspace_path):
@@ -120,6 +132,7 @@ def status_entries(workspace_path: Path) -> list[dict[str, Any]]:
                 **entry,
                 "workspace_path": str(workspace_path),
                 "config_exists": config_path.exists(),
+                "agent_count": configured_agent_count(workspace_path, config_path),
                 "replay_db_exists": replay_db_path.exists(),
             }
         )

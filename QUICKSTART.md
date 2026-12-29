@@ -74,9 +74,14 @@ On first run, GOD will:
 
 Both built-ins work with the default install. For statistical reports or training a feed recommender, see [optional research dependencies](docs/developer/en/installation.rst#optional-research-dependencies).
 
-On the **Model** page, choose the resident runtime and enter the GOD model settings below. Click **Test Connection** to send a short test message. If you select Codex, the wizard also sends a test message through a temporary Codex conversation.
+On the **Model** page, choose a resident runtime and enter the settings below. Choose **OpenAI-compatible API** to skip the JiuwenSwarm download. **Test Connection** sends a short message that may incur a charge. With Codex, it also tests a temporary Codex conversation. If the test fails, check the key, endpoint and model name, then retry. Saving after a failed test requires explicit confirmation.
 
-Click **Save and Choose Experiment**, then **Browse Built-Ins** and **Start Now** for GOD Town or PKU Trump Visit. GOD opens the control room when the first live frame is ready. Download an ExperimentPack from [GitHub Releases](https://github.com/XiaoLuoLYG/GOD/releases/tag/public-site-packs) or [AtomGit Releases](https://atomgit.com/yigeluo/GOD/releases), then choose **Import Experiment Zip** on the same page. Use the draft editor to create your own experiment.
+Click **Save and Choose Experiment** or **Use Saved Settings**. Open **Browse Built-Ins** and choose how to run the experiment.
+
+- **Start Now** uses the saved roster size shown on the button. The first step runs automatically. More residents can mean more model requests.
+- **Customize a New Experiment** uses the selected map. For a small trial, set **Agent count** to 1 on the next page. Generate and review the draft, then select **Save and Launch**. This creates a separate experiment.
+
+GOD opens the control room when the first live frame is ready. Download an ExperimentPack from [GitHub Releases](https://github.com/XiaoLuoLYG/GOD/releases/tag/public-site-packs) or [AtomGit Releases](https://atomgit.com/yigeluo/GOD/releases), then choose **Import Experiment Zip** on the same page.
 
 | Variable | Example |
 | --- | --- |
@@ -88,7 +93,7 @@ The endpoint must support OpenAI-compatible chat completions for the selected mo
 
 Map Studio and Role Studio use a separate `IMAGE_GEN_API_KEY` for images. If you previously saved `gpt-image-1.5` for OpenAI, open **Map Studio → Image model config**, select **Use gpt-image-2.6-flare** next to the previous model, then click **Save config**. Custom endpoints can keep their own model IDs.
 
-To switch between built-in experiments or create another experiment later, run:
+To switch built-in experiments, run the following command from the repository root (on Windows, use `.\scripts\god.cmd configure`). This stops the current session and reopens Setup. Keep the terminal open.
 
 ```bash
 ./scripts/god.sh configure

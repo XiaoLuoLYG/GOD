@@ -74,7 +74,7 @@
 
 .setup-built-in-list {
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
 }
 
@@ -140,7 +140,7 @@
     border-radius: 8px;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 767px) {
     .setup-shell {
         width: min(100vw - 20px, 1220px);
         padding-top: 18px;
@@ -154,16 +154,11 @@
         margin-top: 12px;
         width: 100%;
     }
+}
 
-    .setup-generate-panel,
-    .setup-choice-grid,
-    .setup-confirm-grid {
-        grid-template-columns: 1fr;
-    }
-
-    .setup-step-card .ant-steps-item-title {
-        font-size: 12px;
-    }
+.setup-offline summary {
+    cursor: pointer;
+    color: var(--god-accent-strong);
 }
 
 /* GOD setup workbench redesign */
@@ -403,32 +398,62 @@
     color: #eef2ea;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 920px) {
+    .setup-choice-grid,
+    .setup-confirm-grid,
+    .setup-generate-panel {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .setup-choice-panel {
+        min-height: 0;
+    }
+}
+
+@media (max-width: 767px) {
     .setup-shell {
         width: min(100vw - 20px, 1280px);
         padding-top: 12px;
     }
 
     .setup-header {
-        padding: 18px;
+        padding: 14px;
+        margin-bottom: 12px;
     }
 
     .setup-header h2.ant-typography {
-        font-size: 32px;
+        font-size: 26px;
+        line-height: 1.1;
     }
 
-    .setup-header > .ant-space {
-        display: grid;
-        grid-template-columns: 1fr;
+    .setup-header .ant-btn {
+        padding-inline: 10px;
     }
 
-    .setup-header > .ant-space .ant-btn,
-    .setup-header > .ant-space .ant-space-item {
-        width: 100%;
+    .setup-step-card {
+        margin-bottom: 12px;
+    }
+
+    .setup-step-card .ant-card-body {
+        padding: 8px 12px;
     }
 
     .setup-card .ant-card-body {
         padding: 16px;
+    }
+
+    .setup-built-in-item .ant-space-item,
+    .setup-card .ant-space-item {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .setup-built-in-item .ant-btn,
+    .setup-card .ant-btn:not(.ant-btn-icon-only) {
+        height: auto;
+        min-height: 36px;
+        max-width: 100%;
+        white-space: normal;
     }
 }
 

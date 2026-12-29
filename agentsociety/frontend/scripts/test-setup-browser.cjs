@@ -88,6 +88,165 @@ test('Batch append syncs saved residents and retries without another import or s
   assert.deepEqual(changes, ['append', 'sync', 'sync'])
 })
 
+test('First visit and returning users can tell what Setup will save and run', async t => {
+  const { preview } = await import('vite')
+  const server = await preview({
+    root: join(__dirname, '..'), configFile: false, preview: { host: '127.0.0.1', port: 0 },
+  })
+  t.after(() => server.close())
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
+  t.after(() => browser.close())
+  const open = async (t, { configured = true, mobile = false, setup = true } = {}) => {
+    const page = await browser.newPage({
+      locale: 'en-US', viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+    })
+    t.after(() => page.close())
+    page.setDefaultTimeout(5000)
+    const posts = []
+    const status = {
+      setup_mode: setup, can_resume_current: configured, launcher_platform: 'windows',
+      model_config: {
+        GOD_AGENT_BACKEND: { value: 'openai_compat' },
+        GOD_LLM_MODEL: { value: 'demo-model', configured: true },
+        GOD_LLM_API_KEY: { configured },
+      },
+      default_experiments: [
+        { key: 'campus', label: 'Campus', map_id: 'pku', config_exists: true, agent_count: 22 },
+        { key: 'empty', label: 'Empty', map_id: 'town', config_exists: true, agent_count: null },
+      ],
+    }
+    await page.route('**/api/**', route => {
+      const req = route.request()
+      const path = new URL(req.url()).pathname
+      if (req.method() === 'POST') posts.push([path.split('/').pop(), req.postDataJSON()])
+      if (path.endsWith('/setup/status') || path.endsWith('/setup/model-config')) {
+        return route.fulfill({ json: status })
+      }
+      if (path.endsWith('/setup/latest-draft') && mobile && configured) return route.fulfill({ json: { draft: {
+        experiment_context: { title: 'Campus Reading' }, steps: {},
+        init_config: {
+          agents: [{ agent_id: 1, kwargs: { name: 'Lin', profile: { role: 'reader' } } }],
+          env_modules: [{ kwargs: { initial_locations: {} } }],
+        },
+      } } })
+      if (path.endsWith('/setup/test-connection')) {
+        const model = req.postDataJSON().GOD_LLM_API_KEY === 'bad' ? 'unauthorized' : 'connected'
+        return route.fulfill({ json: { model, codex: null } })
+      }
+      if (path.endsWith('/setup/start-default')) {
+        status.default_experiments[0].agent_count = 21
+        return route.fulfill({ status: 409, json: { detail: 'Roster changed' } })
+      }
+      return route.fulfill({ json: {} })
+    })
+    await page.goto(server.resolvedUrls.local[0] + 'setup?lang=en')
+    await page.locator('#GOD_LLM_MODEL:not([disabled])').waitFor()
+    return { page, posts, button: name => page.getByRole('button', { name }) }
+  }
+
+  await t.test('a rejected replacement key cannot silently replace a saved key', async t => {
+    const { page, posts, button } = await open(t)
+    const key = page.locator('#GOD_LLM_API_KEY')
+    const save = button('Save and Choose Experiment')
+    const resume = button('Save and Resume Current Experiment')
+    await key.fill('bad')
+    await button('Test Connection').click()
+    await page.getByText(/service rejected the key/).waitFor()
+    assert(await save.isDisabled() && await resume.isDisabled())
+    await page.getByText('Choose', { exact: true }).click()
+    assert(await save.isVisible())
+    const consent = page.getByRole('checkbox', { name: /Save anyway/ })
+    await consent.check()
+    assert(await save.isEnabled())
+    await button('Test Connection').click()
+    await page.getByText(/service rejected the key/).waitFor()
+    assert(await save.isDisabled())
+    await key.fill('corrected')
+    assert(await save.isDisabled())
+    await button('Test Connection').click()
+    await page.getByText(/returned a test reply/).waitFor()
+    await save.click()
+    await button('Browse Built-Ins').waitFor()
+    assert.deepEqual(posts.map(([path]) => path), ['test-connection', 'test-connection', 'test-connection', 'model-config'])
+    assert.equal(posts.at(-1)[1].GOD_LLM_API_KEY, 'corrected')
+    await page.getByText('Model', { exact: true }).first().click()
+    assert.equal(await key.inputValue(), '')
+  })
+
+  await t.test('one click uses the displayed roster and only a custom run asks for a count', async t => {
+    const { page, posts, button } = await open(t)
+    await button('Use Saved Settings').click()
+    await button('Browse Built-Ins').click()
+    const dialog = page.getByRole('dialog')
+    await dialog.waitFor()
+    assert.equal(await dialog.getByRole('spinbutton').count(), 0)
+    assert.equal(await button(/Start Now/).count(), 1)
+    assert.deepEqual(posts, [])
+    await button(/Start Now.*22 residents/).click()
+    await page.getByText(/roster changed/i).first().waitFor()
+    await button(/Start Now.*21 residents/).waitFor()
+    assert.deepEqual(posts, [['start-default', { experiment_key: 'campus', expected_agent_count: 22 }]])
+    await button('Customize a New Experiment').first().click()
+    await page.locator('#agent_count').fill('1')
+    assert.equal(await page.locator('#agent_count').inputValue(), '1')
+    assert.equal(posts.length, 1)
+  })
+
+  await t.test('mobile first visit shows the key and validates locally without a model call', async t => {
+    const { page, posts, button } = await open(t, { configured: false, mobile: true })
+    const key = page.locator('#GOD_LLM_API_KEY')
+    const box = await key.boundingBox()
+    assert(box && box.y + box.height < 844)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+    await button('Test Connection').click()
+    await page.locator('#GOD_LLM_API_KEY_help').waitFor()
+    assert.equal(await page.locator(':focus').getAttribute('id'), 'GOD_LLM_API_KEY')
+    await button('Save and Choose Experiment').click()
+    assert.equal(await key.getAttribute('aria-invalid'), 'true')
+    assert.deepEqual(posts, [])
+  })
+
+  await t.test('narrow screens keep every experiment action and draft edit button in reach', async t => {
+    const { page, button } = await open(t, { mobile: true })
+    await button('Use Saved Settings').click()
+    await button('Browse Built-Ins').waitFor()
+    const visible = await page.locator('.setup-choice-panel').evaluateAll(panels => panels.map(panel => {
+      const box = panel.getBoundingClientRect()
+      const action = panel.querySelector('button').getBoundingClientRect()
+      return action.left >= box.left && action.right <= box.right
+    }))
+    assert.deepEqual(visible, [true, true, true])
+    await page.setViewportSize({ width: 320, height: 790 })
+    await button('Browse Built-Ins').click()
+    const dialog = page.getByRole('dialog')
+    await dialog.waitFor()
+    assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
+    await dialog.locator('.ant-modal-close').click()
+    await dialog.waitFor({ state: 'hidden' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('combobox', { name: 'Setup step' }).press('Enter')
+    await page.getByText('5 / 6 Edit', { exact: true }).click()
+    await page.getByRole('tab', { name: /Agents/ }).click()
+    const edit = button('Edit agent')
+    await edit.waitFor()
+    const bounds = await edit.boundingBox()
+    assert(bounds.x >= 0 && bounds.x + bounds.width <= 390)
+    await button('Confirm Launch').click()
+    const title = await page.locator('.setup-confirm-grid > div').first().boundingBox()
+    assert(title.width > 250)
+  })
+
+  await t.test('a running session explains how to switch without overwriting settings', async t => {
+    const { page, posts, button } = await open(t, { setup: false })
+    await button('Use Saved Settings').click()
+    await button('Browse Built-Ins').click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('.\\scripts\\god.cmd configure', { exact: true }).waitFor()
+    assert.equal(await button(/Start Now/).count(), 0)
+    assert.deepEqual(posts, [])
+  })
+})
+
 test('Setup keeps the selected runtime when a reload and a failed launch overlap', async t => {
   const { preview } = await import('vite')
   const server = await preview({
