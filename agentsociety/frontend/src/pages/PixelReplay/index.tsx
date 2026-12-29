@@ -1806,7 +1806,6 @@ function PixelTownCanvas({
     map,
     stepDurationMs,
     selectedAgentId,
-    commandComposer,
     onSelectAgent,
     onOpenSetup,
     onOpenSkills,
@@ -1815,7 +1814,6 @@ function PixelTownCanvas({
     map: WalkableMap;
     stepDurationMs: number;
     selectedAgentId?: number;
-    commandComposer?: React.ReactNode;
     onSelectAgent: (agentId: number) => void;
     onOpenSetup: () => void;
     onOpenSkills: () => void;
@@ -2250,6 +2248,9 @@ function PixelTownCanvas({
         return () => window.clearInterval(timer);
     }, [selectedAgentId, syncAgentScreenPositions]);
 
+    const compactToolbar = canvasSize.width < 480;
+    const resetLabel = t('replay.pixel.canvas.resetFit', { map: localizeMapDisplayName(map, i18n.language) });
+
     return (
         <div className="pixel-town-canvas" ref={containerRef}>
             {map.previewUrl ? (
@@ -2260,65 +2261,67 @@ function PixelTownCanvas({
                     alt=""
                 />
             ) : null}
-            <div className="pixel-canvas-controls">
-                <Tooltip title={t('replay.pixel.canvas.resetFit', {
-                    map: localizeMapDisplayName(map, i18n.language),
-                })}>
-                    <Button
+            <div className="pixel-canvas-toolbar">
+                <div className="pixel-canvas-controls">
+                    <Tooltip title={resetLabel}>
+                        <Button
+                            shape="circle"
+                            aria-label={resetLabel}
+                            icon={<AimOutlined />}
+                            onClick={() => {
+                                if (bridgeRef.current.scene) {
+                                    fitCameraToMap(bridgeRef.current.scene, bridgeRef.current);
+                                    syncAgentScreenPositions();
+                                }
+                            }}
+                        />
+                    </Tooltip>
+                    <Tooltip title={t('replay.pixel.canvas.zoomIn')}>
+                        <Button
+                            shape="circle"
+                            aria-label={t('replay.pixel.canvas.zoomIn')}
+                            icon={<ZoomInOutlined />}
+                            onClick={() => {
+                                if (bridgeRef.current.scene) {
+                                    zoomCameraAtCenter(bridgeRef.current.scene, bridgeRef.current, 0.1);
+                                    syncAgentScreenPositions();
+                                }
+                            }}
+                        />
+                    </Tooltip>
+                    <Tooltip title={t('replay.pixel.canvas.zoomOut')}>
+                        <Button
+                            shape="circle"
+                            aria-label={t('replay.pixel.canvas.zoomOut')}
+                            icon={<ZoomOutOutlined />}
+                            onClick={() => {
+                                if (bridgeRef.current.scene) {
+                                    zoomCameraAtCenter(bridgeRef.current.scene, bridgeRef.current, -0.1);
+                                    syncAgentScreenPositions();
+                                }
+                            }}
+                        />
+                    </Tooltip>
+                </div>
+                <div className="pixel-canvas-actions">
+                    <Tooltip title={compactToolbar ? null : t('replay.pixel.canvas.newExperimentTooltip')}>
+                        <Button icon={<SettingOutlined />} onClick={onOpenSetup}>
+                            {t('replay.pixel.canvas.newExperiment')}
+                        </Button>
+                    </Tooltip>
+                    <Tooltip title={compactToolbar ? null : t('replay.pixel.canvas.skillsTooltip')}>
+                        <Button icon={<ThunderboltOutlined />} onClick={onOpenSkills}>
+                            {t('replay.pixel.canvas.skills')}
+                        </Button>
+                    </Tooltip>
+                    <LanguageToggle
+                        className="pixel-canvas-language-toggle"
+                        showLabel={false}
                         shape="circle"
-                        icon={<AimOutlined />}
-                        onClick={() => {
-                            if (bridgeRef.current.scene) {
-                                fitCameraToMap(bridgeRef.current.scene, bridgeRef.current);
-                                syncAgentScreenPositions();
-                            }
-                        }}
+                        size="small"
                     />
-                </Tooltip>
-                <Tooltip title={t('replay.pixel.canvas.zoomIn')}>
-                    <Button
-                        shape="circle"
-                        icon={<ZoomInOutlined />}
-                        onClick={() => {
-                            if (bridgeRef.current.scene) {
-                                zoomCameraAtCenter(bridgeRef.current.scene, bridgeRef.current, 0.1);
-                                syncAgentScreenPositions();
-                            }
-                        }}
-                    />
-                </Tooltip>
-                <Tooltip title={t('replay.pixel.canvas.zoomOut')}>
-                    <Button
-                        shape="circle"
-                        icon={<ZoomOutOutlined />}
-                        onClick={() => {
-                            if (bridgeRef.current.scene) {
-                                zoomCameraAtCenter(bridgeRef.current.scene, bridgeRef.current, -0.1);
-                                syncAgentScreenPositions();
-                            }
-                        }}
-                    />
-                </Tooltip>
+                </div>
             </div>
-            <div className="pixel-canvas-actions">
-                <Tooltip title={t('replay.pixel.canvas.newExperimentTooltip')}>
-                    <Button icon={<SettingOutlined />} onClick={onOpenSetup}>
-                        {t('replay.pixel.canvas.newExperiment')}
-                    </Button>
-                </Tooltip>
-                <Tooltip title={t('replay.pixel.canvas.skillsTooltip')}>
-                    <Button icon={<ThunderboltOutlined />} onClick={onOpenSkills}>
-                        {t('replay.pixel.canvas.skills')}
-                    </Button>
-                </Tooltip>
-                <LanguageToggle
-                    className="pixel-canvas-language-toggle"
-                    showLabel={false}
-                    shape="circle"
-                    size="small"
-                />
-            </div>
-            {commandComposer}
             {frame?.agents.map((agent) => {
                 const position = nameLabels.get(agent.id);
                 if (!position) {
@@ -2947,6 +2950,8 @@ function ReplaySession({
     const [livePrompt, setLivePrompt] = useState('');
     const [liveCompletionPrefix, setLiveCompletionPrefix] = useState<'/' | '@'>('/');
     const [liveInteractions, setLiveInteractions] = useState<LiveInteraction[]>([]);
+    const [railTab, setRailTab] = useState('summary');
+    const tabsRef = useRef<HTMLDivElement>(null);
     const [followLatest, setFollowLatest] = useState(true);
     const [agentBuilderOpen, setAgentBuilderOpen] = useState(false);
     const [agentDraftDirty, setAgentDraftDirty] = useState(false);
@@ -3319,6 +3324,17 @@ function ReplaySession({
             : { type: 'agent', agent_id: selectedAgentId }
     ), [selectedAgentId]);
 
+    const commandExample = useMemo(() => {
+        const id = selectedAgentId ?? profiles[0]?.id;
+        const mention = liveTargetMentions.find(item => item.target.type === 'agent' && item.target.agent_id === id);
+        const hint = t('replay.pixel.command.inputHint');
+        if (!mention) return hint;
+        const example = t('replay.pixel.command.placeholder', { target: mention.label });
+        // A resident name can contain a reserved mention. Only suggest a single, matching target.
+        const parsed = parseLiveCommandInput(example, liveTargetMentions, profiles, fallbackCommandTarget);
+        return parsed.ok && parsed.target.type === 'agent' && parsed.target.agent_id === id ? example : hint;
+    }, [fallbackCommandTarget, liveTargetMentions, profiles, selectedAgentId, t]);
+
     const liveCommandParseResult = useMemo(() => (
         parseLiveCommandInput(livePrompt, liveTargetMentions, profiles, fallbackCommandTarget)
     ), [fallbackCommandTarget, livePrompt, liveTargetMentions, profiles]);
@@ -3407,6 +3423,8 @@ function ReplaySession({
             targetLabel: describeInteractionTarget(parsedCommand.target, profiles, parsedCommand.mode, t, currentLanguage),
         };
         setLiveInteractions((items) => [...items, pending]);
+        setRailTab('live');
+        tabsRef.current?.scrollIntoView({ block: 'nearest' });
         setLivePrompt('');
         setLiveBusy(true);
         try {
@@ -3578,6 +3596,7 @@ function ReplaySession({
             <div className="pixel-command-row">
                 <Mentions
                     className="pixel-command-input"
+                    aria-label={t('replay.pixel.command.title')}
                     value={livePrompt}
                     onChange={setLivePrompt}
                     onKeyDown={handleLiveCommandKeyDown}
@@ -3585,7 +3604,7 @@ function ReplaySession({
                     disabled={!liveWaiting || liveBusy}
                     rows={2}
                     prefix={['/', '@']}
-                    placeholder={t('replay.pixel.command.placeholder')}
+                    placeholder={commandExample}
                     status={liveCommandError ? 'error' : undefined}
                     options={liveCommandOptions}
                 />
@@ -3656,12 +3675,12 @@ function ReplaySession({
                 map={frame.map}
                 stepDurationMs={intervalMs}
                 selectedAgentId={selectedAgentId}
-                commandComposer={commandComposer}
                 onSelectAgent={setSelectedAgentId}
                 onOpenSetup={() => navigate('/setup')}
                 onOpenSkills={() => navigate('/skills')}
             />
 
+            {commandComposer}
             <aside className="pixel-right-rail">
                 <Card className="pixel-rail-controls" variant="borderless">
                     <div className="pixel-rail-control-header">
@@ -3754,10 +3773,11 @@ function ReplaySession({
                     />
                 </Card>
 
-                <div className="pixel-rail-tabs-shell">
+                <div className="pixel-rail-tabs-shell" ref={tabsRef}>
                     <Tabs
                         className="pixel-rail-tabs"
-                        defaultActiveKey="summary"
+                        activeKey={railTab}
+                        onChange={setRailTab}
                         items={[
                             {
                                 key: 'summary',
@@ -3986,7 +4006,7 @@ function ReplaySession({
                                         <div className="pixel-live-console-header">
                                             <Space size={8} wrap>
                                                 <Text strong>{t('replay.pixel.live.title')}</Text>
-                                                <Tag>{liveCommandTargetLabel}</Tag>
+                                                {livePrompt.trim() && <Tag>{liveCommandTargetLabel}</Tag>}
                                             </Space>
                                             <Text type="secondary">
                                                 {liveWaiting
@@ -4011,7 +4031,7 @@ function ReplaySession({
                                                         {item.artifactName && <Text type="secondary">{item.artifactName}</Text>}
                                                     </div>
                                                     <Text strong className="pixel-live-prompt">{item.prompt}</Text>
-                                                    <Text className="pixel-live-result-text">
+                                                    <Text className="pixel-live-result-text" aria-live="polite">
                                                         {item.result ?? t('replay.pixel.live.waitingResult')}
                                                     </Text>
                                                 </div>

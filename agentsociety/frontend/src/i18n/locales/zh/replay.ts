@@ -174,15 +174,15 @@ export default {
         command: {
             title: "命令",
             hint: "Enter 发送 · Shift+Enter 换行",
-            inputHint: "在地图命令框输入 /ask 或 /intervene",
-            placeholder: "/ask @Jiuwen Alice #1 你现在感觉如何？",
+            inputHint: "输入 /ask 提问，或用 /intervene 发出指令",
+            placeholder: "/ask {{target}} 你现在感觉如何？",
             defaultTargetHint: "省略 @target 时优先使用当前选中居民；未选中则发给所有居民。",
             askOption: "/ask",
             interveneOption: "/intervene",
             errors: {
                 commandRequired: "请以 /ask 或 /intervene 开头。",
                 bodyRequired: "请在命令后输入问题或干预内容。",
-                unknownTarget: "找不到目标：@{{target}}。",
+                unknownTarget: "找不到 @{{target}} 对应的居民。请输入 @ 并从列表中选择。",
                 ambiguousTarget: "目标不唯一：@{{target}}。请使用 @Name #id。",
             },
         },
