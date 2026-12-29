@@ -104,8 +104,6 @@ async def export_agent_pack(request: ExportAgentPackRequest) -> FileResponse:
 
 
 def _agent_pack_file_response(pack: agent_packs.AgentPack) -> FileResponse:
-    target = Path(tempfile.gettempdir()) / f"{pack.pack_id}-agent-pack.zip"
-    agent_packs.export_agent_pack(pack, target)
     archive_target = package_archives.archive_copy_path(
         god_root=god_setup._god_root(),
         category="agent_packs",
@@ -113,4 +111,4 @@ def _agent_pack_file_response(pack: agent_packs.AgentPack) -> FileResponse:
         suffix="agent-pack",
     )
     agent_packs.export_agent_pack(pack, archive_target)
-    return FileResponse(target, filename=target.name, media_type="application/zip")
+    return FileResponse(archive_target, filename=f"{pack.pack_id}-agent-pack.zip", media_type="application/zip")
