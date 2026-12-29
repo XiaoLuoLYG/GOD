@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from agentsociety2.backend.routers import replay
@@ -105,6 +106,27 @@ def test_invalid_dimensions_and_collision_cells_have_diagnostics(tmp_path: Path)
         assert any(issue["group"] == "collisions" for issue in result.issues)
 
 
+def test_repeated_map_reads_share_parsing_but_keep_edits_and_validation_fresh(tmp_path: Path) -> None:
+    package = _write_package(tmp_path)
+    manifest = package / "map.yaml"
+    original = manifest.read_text(encoding="utf-8").replace("Demo Map", "Morning Town")
+    manifest.write_text(original, encoding="utf-8")
+
+    with patch.object(map_packages.yaml, "safe_load", wraps=map_packages.yaml.safe_load) as parse:
+        first = map_packages.load_map_package_by_manifest(manifest)
+        first.manifest["locations"][0]["name"] = "Edited in memory"
+        second = map_packages.load_map_package_by_manifest(manifest)
+        assert second.manifest["locations"][0]["name"] == "Plaza"
+        assert parse.call_count == 1
+
+        manifest.write_text(original.replace("Morning", "Evening"), encoding="utf-8")
+        assert map_packages.load_map_package_by_manifest(manifest).display_name == "Evening Town"
+        assert parse.call_count == 2
+
+    (package / "visuals" / "tiles" / "ground.png").unlink()
+    assert not map_packages.load_map_package_by_manifest(manifest).validation.ok
+
+
 def test_map_package_validation_and_replay_metadata(tmp_path: Path) -> None:
     agentsociety_root = tmp_path / "maps & experiments"
     workspace = agentsociety_root / "quick_experiments"
@@ -132,7 +154,10 @@ def test_map_package_validation_and_replay_metadata(tmp_path: Path) -> None:
     package_info = map_packages.load_map_package_by_manifest(package / "map.yaml")
     assert package_info.validation.ok is True
 
-    info = replay._map_info_response(str(workspace), "demo", "1")
+    with patch.object(map_packages, "_load_structured", wraps=map_packages._load_structured) as read:
+        info = replay._map_info_response(str(workspace), "demo", "1")
+    # Validation and metadata can each read the grid once, regardless of tileset count.
+    assert sum(call.args[0].name == "map.json" for call in read.call_args_list) <= 2
     assert info.map_id == "demo_map"
     preview_url = urlsplit(info.preview_url)
     assert preview_url.path == "/api/v1/replay/demo/1/map/preview"
