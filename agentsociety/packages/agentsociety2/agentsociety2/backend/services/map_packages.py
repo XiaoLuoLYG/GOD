@@ -623,6 +623,8 @@ def import_map_pack_zip(
     requested_map_id: str | None = None,
     overwrite: bool = False,
 ) -> MapPackage:
+    from dataclasses import replace
+
     root = root or agentsociety_root()
     with tempfile.TemporaryDirectory(prefix="god-map-pack-") as temp:
         extracted = package_archives.safe_extract_zip(zip_path, Path(temp))
@@ -634,14 +636,23 @@ def import_map_pack_zip(
             raise ValueError(f"Imported MapPack is invalid: {package.validation.errors}")
         map_id = package_archives.sanitize_id(requested_map_id or package.map_id, "map")
         target = maps_root(root) / map_id
-        if target.exists():
-            if not overwrite:
-                raise FileExistsError(f"MapPack already exists: {map_id}")
-            shutil.rmtree(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(package.package_path, target)
-        _rewrite_manifest_map_id(target, map_id)
-    return load_map_package_by_manifest(_manifest_path_for_dir(target) or target / "map.yaml")
+        with package_archives.staged_install(
+            target, overwrite=overwrite, conflict=f"MapPack already exists: {map_id}",
+        ) as incoming:
+            shutil.copytree(package.package_path, incoming)
+            _rewrite_manifest_map_id(incoming, map_id)
+            # Required routes can depend on the ID chosen during import.
+            package = load_map_package_by_manifest(incoming / manifest_path.name)
+            if not package.validation.ok:
+                raise ValueError(f"Imported MapPack is invalid: {package.validation.errors}")
+    target = target.resolve()
+    warnings = tuple(
+        message.replace(str(package.package_path), str(target)) for message in package.validation.warnings
+    )
+    return replace(
+        package, package_path=target, manifest_path=target / manifest_path.name,
+        validation=replace(package.validation, warnings=warnings),
+    )
 
 
 def _find_manifest_in_extracted_root(root: Path) -> Path | None:

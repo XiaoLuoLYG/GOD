@@ -296,6 +296,75 @@ def test_import_old_public_experiment_pack_warns_and_ignores_run_artifacts(tmp_p
     assert not target.joinpath("run_2").exists()
 
 
+@pytest.mark.parametrize("failure", ["dependencies", "copy"])
+def test_failed_experiment_overwrite_preserves_run_and_setup(monkeypatch, tmp_path, failure):
+    source = _write_experiment(tmp_path / "source")
+    archive = package_archives.zip_directory(source, tmp_path / "town.zip")
+    target = _write_experiment(tmp_path / "target")
+    (target / "run").mkdir()
+    (target / "run/sqlite.db").write_bytes(b"original replay")
+    before = {path: path.read_bytes() for path in target.rglob("*") if path.is_file()}
+
+    def interrupted(*args, **kwargs):
+        raise OSError("disk full")
+
+    function = "_install_dependencies" if failure == "dependencies" else "_sanitize_experiment_pack_files"
+    monkeypatch.setattr(experiment_packs, function, interrupted)
+    with pytest.raises(OSError, match="disk full"):
+        experiment_packs.import_experiment_pack_zip(
+            archive, workspace_root=target.parent.parent, agentsociety_root=tmp_path / "target", overwrite=True,
+        )
+    assert {path: path.read_bytes() for path in target.rglob("*") if path.is_file()} == before
+    assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("registry", ["maps", "agent_packs"])
+def test_interrupted_dependency_copy_can_be_retried(monkeypatch, tmp_path, registry):
+    source = tmp_path / "source"
+    experiment = _write_experiment(source)
+    _write_map_dependency(source)
+    archive = experiment_packs.export_experiment_pack(
+        experiment, tmp_path / "town.zip", agentsociety_root=source,
+    )
+    root = tmp_path / "target"
+    workspace = root / "quick_experiments"
+    copytree = experiment_packs.shutil.copytree
+
+    def interrupted(src, dst, *args, **kwargs):
+        if (root / "custom" / registry) in Path(dst).parents:
+            Path(dst).mkdir(parents=True)
+            (Path(dst) / "partial.txt").write_bytes(b"unfinished")
+            raise OSError("copy interrupted")
+        return copytree(src, dst, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(experiment_packs.shutil, "copytree", interrupted)
+        with pytest.raises(OSError, match="copy interrupted"):
+            experiment_packs.import_experiment_pack_zip(archive, workspace_root=workspace, agentsociety_root=root)
+    assert not list((root / "custom").glob("*/*"))
+    assert not list(workspace.glob("hypothesis_*/experiment_*"))
+    installed = experiment_packs.import_experiment_pack_zip(archive, workspace_root=workspace, agentsociety_root=root)
+    assert installed.ok and installed.map_id == "demo_map"
+    assert (root / "custom/maps/demo_map/map.yaml").is_file()
+    assert len(list((root / "custom/agent_packs").glob("*/agent_pack.yaml"))) == 1
+
+
+def test_broken_bundled_map_preserves_the_previous_experiment(tmp_path: Path):
+    source = _write_experiment(tmp_path / "source")
+    broken = source / "dependencies/maps/demo_map"
+    broken.mkdir(parents=True)
+    (broken / "map.yaml").write_text("map_id: demo_map\n", encoding="utf-8")
+    archive = package_archives.zip_directory(source, tmp_path / "town.zip")
+    target = _write_experiment(tmp_path / "target")
+    (target / "local.txt").write_bytes(b"keep me")
+    with pytest.raises(ValueError, match="demo_map"):
+        experiment_packs.import_experiment_pack_zip(
+            archive, workspace_root=target.parent.parent, agentsociety_root=tmp_path / "target", overwrite=True,
+        )
+    assert (target / "local.txt").read_bytes() == b"keep me"
+    assert not (tmp_path / "target/custom/maps/demo_map").exists()
+
+
 def test_import_experiment_pack_conflict_does_not_install_dependencies(tmp_path: Path) -> None:
     source_root = tmp_path / "source_agentsociety"
     exp = _write_experiment(source_root)

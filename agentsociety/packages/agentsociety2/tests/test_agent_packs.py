@@ -146,6 +146,20 @@ def test_export_and_import_agent_pack_zip_preserves_structure(tmp_path: Path) ->
         assert "characters/Alice.png" in archive.namelist()
 
 
+def test_invalid_agent_pack_overwrite_preserves_original_profiles(tmp_path: Path) -> None:
+    root = tmp_path / "target"
+    original = _write_agent_pack(root, "alice")
+    before = {path: path.read_bytes() for path in original.rglob("*") if path.is_file()}
+    broken = tmp_path / "broken.zip"
+    with ZipFile(broken, "w") as archive:
+        archive.writestr("agent_pack.yaml", (original / "agent_pack.yaml").read_bytes())
+
+    with pytest.raises(ValueError, match="Imported AgentPack is invalid"):
+        agent_packs.import_agent_pack_zip(broken, root=root, overwrite=True)
+    assert {path: path.read_bytes() for path in original.rglob("*") if path.is_file()} == before
+    assert list(original.parent.iterdir()) == [original]
+
+
 def test_import_agent_pack_zip_rejects_archives_without_manifest(tmp_path: Path) -> None:
     zip_path = tmp_path / "bad.zip"
     with ZipFile(zip_path, "w") as archive:
