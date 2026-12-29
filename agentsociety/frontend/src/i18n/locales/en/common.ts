@@ -49,6 +49,8 @@ export default {
         }
     },
     packageImport: {
+        reading: 'Reading the selected file…',
+        previewFailed: 'Could not preview this file. Choose a valid ZIP package to try again.',
         title: 'Import package zip',
         dropZip: 'Drop or choose a .zip package',
         previewReady: '{{type}} package ready: {{id}}',

@@ -229,3 +229,100 @@ test('A failed live start needs a recorded frame before opening the replay', { t
     })
   }
 })
+
+test('Package import only enables the current file and retires late previews', { timeout: 40000 }, async t => {
+  const { preview } = await import('vite')
+  const server = await preview({
+    root: join(__dirname, '..'), configFile: false, preview: { host: '127.0.0.1', port: 0 },
+  })
+  t.after(() => server.close())
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'en-US' })
+  page.setDefaultTimeout(7000)
+  const status = {
+    setup_mode: true,
+    model_config: {
+      GOD_AGENT_BACKEND: { value: 'openai_compat' },
+      GOD_LLM_MODEL: { value: 'demo-model', configured: true },
+      GOD_LLM_API_KEY: { configured: true },
+    },
+  }
+  const actions = []
+  const slow = Promise.withResolvers()
+  const uploadStarted = Promise.withResolvers()
+  let count = 0
+  await page.route('**/api/**', async route => {
+    const req = route.request()
+    const url = new URL(req.url()).pathname
+    if (url.endsWith('/setup/status')) return route.fulfill({ json: status })
+    if (url.endsWith('/packages/import-preview')) {
+      const id = ++count
+      if (id === 2) return route.fulfill({ status: 400, json: { detail: 'Invalid ZIP' } })
+      if (id === 4) {
+        uploadStarted.resolve()
+        await slow.promise
+      }
+      return route.fulfill({ json: {
+        preview_token: 'token-' + id, package_type: id === 3 ? 'map' : 'experiment',
+        resource_id: 'demo-' + id, conflict: true, dependencies: [],
+        install_path: 'example', validation: { ok: true, errors: [], warnings: [] },
+      } })
+    }
+    if (url.endsWith('/packages/install')) {
+      const op = req.postDataJSON()
+      actions.push([op.preview_token, op.conflict_strategy])
+      return route.fulfill({ json: { status: op.conflict_strategy === 'cancel' ? 'cancelled' : 'installed' } })
+    }
+    return route.fulfill({ json: {} })
+  })
+  await page.goto(server.resolvedUrls.local[0] + 'setup')
+  await page.locator('#GOD_LLM_MODEL:not([disabled])').waitFor()
+  await page.getByText('Choose', { exact: true }).click()
+  const open = page.getByRole('button', { name: 'Import Experiment Zip' })
+  const dialog = page.getByRole('dialog')
+  const install = dialog.getByRole('button', { name: 'Install', exact: true })
+  const select = name => dialog.locator('input[type="file"]').setInputFiles({
+    name, mimeType: 'application/zip', buffer: Buffer.from(name),
+  })
+  await open.click()
+  await select('one.zip')
+  await dialog.getByText('Overwrite', { exact: true }).click()
+  await select('bad.zip')
+  await dialog.getByText('Invalid ZIP').waitFor()
+  assert(await install.isDisabled())
+  assert.equal(await dialog.getByText(/demo-1/).count(), 0)
+  assert(await dialog.evaluate(node => node.contains(document.activeElement)))
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await open.click()
+  await select('map.zip')
+  await dialog.getByText(/This zip is a map/).waitFor()
+  assert(await install.isDisabled())
+
+  await select('slow.zip')
+  await uploadStarted.promise
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await open.click()
+  await select('five.zip')
+  await dialog.getByText(/package ready: demo-5/).waitFor()
+  const retired = page.waitForRequest(r => r.url().endsWith('/packages/install')
+    && r.postDataJSON().preview_token === 'token-4')
+  slow.resolve()
+  await retired
+  assert(await dialog.getByText(/package ready: demo-5/).isVisible())
+  assert(await dialog.getByRole('textbox', { name: 'Save as new ID' }).isVisible())
+  await dialog.locator('.ant-upload-list-item-actions button').click()
+  await dialog.getByText(/package ready/).waitFor({ state: 'hidden' })
+  assert(await install.isDisabled())
+  assert(await dialog.evaluate(node => node.contains(document.activeElement)))
+  await select('six.zip')
+  await dialog.getByText(/package ready: demo-6/).waitFor()
+  await install.click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(actions, [
+    ['token-1', 'cancel'], ['token-3', 'cancel'], ['token-4', 'cancel'],
+    ['token-5', 'cancel'], ['token-6', 'save_as'],
+  ])
+})

@@ -49,6 +49,8 @@ export default {
         }
     },
     packageImport: {
+        reading: '正在读取所选文件…',
+        previewFailed: '无法预览这个文件。请重新选择正确的 ZIP 包。',
         title: '导入 package zip',
         dropZip: '拖入或选择 .zip 包',
         previewReady: '{{type}} 包已就绪：{{id}}',
