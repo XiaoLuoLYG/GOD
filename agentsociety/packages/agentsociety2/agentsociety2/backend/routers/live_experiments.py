@@ -13,6 +13,8 @@ import json
 import os
 import re
 import sqlite3
+from contextlib import AsyncExitStack
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import cached_property
 from pathlib import Path
@@ -369,19 +371,24 @@ class LiveExperimentSession:
                 }
                 for agent in config.agents
             ]
-            agents = self.runner._create_agents(
-                agent_args,
-                agent_backend=config.agent_backend,
-            )
+            async with AsyncExitStack() as rollback:
+                rollback.push_async_callback(env_router.close)
+                agents = self.runner._create_agents(
+                    agent_args,
+                    agent_backend=config.agent_backend,
+                    rollback=rollback,
+                )
 
-            self.society = AgentSociety(
-                agents=agents,
-                env_router=env_router,
-                start_t=datetime.fromisoformat(steps_config.start_t),
-                run_dir=self.run_dir,
-                enable_replay=True,
-                replay_writer=self.replay_writer,
-            )
+                self.society = AgentSociety(
+                    agents=agents,
+                    env_router=env_router,
+                    start_t=datetime.fromisoformat(steps_config.start_t),
+                    run_dir=self.run_dir,
+                    enable_replay=True,
+                    replay_writer=self.replay_writer,
+                )
+                # AgentSociety now owns cleanup, including an interrupted init.
+                rollback.pop_all()
             await self.society.init()
         await self._restore_from_replay_tail()
         self.status = "waiting"
@@ -586,10 +593,6 @@ class LiveExperimentSession:
             custom_root = _find_custom_root(self.run_dir)
             if custom_root is not None:
                 scan_and_register_custom_modules(custom_root)
-            new_agents = self.runner._create_agents(
-                agent_args,
-                agent_backend=config.agent_backend,
-            )
 
             initial_locations: dict[str, str] = {}
             for module in config.env_modules:
@@ -599,20 +602,40 @@ class LiveExperimentSession:
                         {str(key): str(value) for key, value in module_locations.items()}
                     )
 
-            for env_module in getattr(society._env_router, "env_modules", []):
-                add_agent = getattr(env_module, "add_agent", None)
-                if not callable(add_agent):
-                    continue
-                for agent in new_agents:
-                    await add_agent(
-                        agent_id=agent.id,
-                        name=agent.name,
-                        location=initial_locations.get(str(agent.id), "Town square"),
+            async with AsyncExitStack() as rollback:
+                new_agents = self.runner._create_agents(
+                    agent_args,
+                    agent_backend=config.agent_backend,
+                    rollback=rollback,
+                )
+                added_ids = [agent.id for agent in new_agents]
+                if len(set(added_ids)) != len(added_ids) or added_ids != [
+                    item["agent_id"] for item in agent_args
+                ]:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Each new resident needs a unique ID matching its configuration.",
                     )
 
-            await society.add_agents(new_agents)
+                for env_module in getattr(society._env_router, "env_modules", []):
+                    add_agent = getattr(env_module, "add_agent", None)
+                    if not callable(add_agent):
+                        continue
+                    # Town dumps include mutable membership lists and resident state.
+                    dump = getattr(env_module, "dump", None)
+                    load = getattr(env_module, "load", None)
+                    if callable(dump) and callable(load):
+                        rollback.push_async_callback(load, deepcopy(await dump()))
+                    for agent in new_agents:
+                        await add_agent(
+                            agent_id=agent.id,
+                            name=agent.name,
+                            location=initial_locations.get(str(agent.id), "Town square"),
+                        )
+
+                await society.add_agents(new_agents)
+                rollback.pop_all()
             self._write_pid(self.status)
-            added_ids = [agent.id for agent in new_agents]
             await self.broadcast(
                 _event(
                     "agents_synced",
@@ -1470,7 +1493,16 @@ async def sync_live_agents(
         hypothesis_id=hypothesis_id,
         experiment_id=experiment_id,
     )
-    return await session.sync_agents_from_config()
+    try:
+        return await session.sync_agents_from_config()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Live resident sync failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not sync residents. Check the launcher logs and retry live sync.",
+        ) from exc
 
 
 @router.post("/{hypothesis_id}/{experiment_id}/ask", response_model=CommandResponse)
