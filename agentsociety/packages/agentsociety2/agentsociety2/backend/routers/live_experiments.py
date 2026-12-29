@@ -14,6 +14,7 @@ import os
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal, Optional
 from uuid import uuid4
@@ -256,12 +257,12 @@ class LiveExperimentSession:
         self.run_dir = self.experiment_path / "run"
         self.artifacts_dir = self.run_dir / "artifacts"
         self.pid_file = self.run_dir / "pid.json"
-        self.runner = ExperimentRunner(self.run_dir)
 
         self.status: LiveStatus = "initializing"
         self.default_tick = default_tick
         self.current_command: Optional[str] = None
         self.error: Optional[str] = None
+        self._failed_status: Optional[LiveExperimentStatus] = None
         self.society: Optional[AgentSociety] = None
         self.replay_writer: Optional[ReplayWriter] = None
 
@@ -274,11 +275,18 @@ class LiveExperimentSession:
         self._interaction_timeout = DEFAULT_INTERACTION_TIMEOUT_SECONDS
         self._step_timeout = DEFAULT_STEP_TIMEOUT_SECONDS
 
+    @cached_property
+    def runner(self) -> ExperimentRunner:
+        # Constructing a runner creates directories. Check the experiment first.
+        return ExperimentRunner(self.run_dir)
+
     @property
     def auto_running(self) -> bool:
         return self._auto_task is not None and not self._auto_task.done()
 
     def to_status(self) -> LiveExperimentStatus:
+        if self.status == "failed" and self._failed_status is not None:
+            return self._failed_status.model_copy()
         return LiveExperimentStatus(
             hypothesis_id=self.hypothesis_id,
             experiment_id=self.experiment_id,
@@ -289,30 +297,42 @@ class LiveExperimentSession:
                 self.society.current_time.isoformat() if self.society else None
             ),
             auto_running=self.auto_running,
-            default_tick=self.default_tick,
+            default_tick=self.default_tick or 1,
             current_command=self.current_command,
             error=self.error,
         )
 
     async def init(self) -> None:
         async with self._init_lock:
-            if self.society is not None:
-                if self.status == "initializing":
-                    await self._restore_from_replay_tail()
-                    self.status = "waiting"
-                    self._write_pid("waiting")
-                    await self.broadcast(
-                        _event("session_ready", status=self.to_status().model_dump())
-                    )
+            if self.status != "initializing":
                 return
-            if not self.experiment_path.exists():
+            try:
+                await self._initialize()
+            except (Exception, asyncio.CancelledError):
+                await self._release_failed_runtime()
+                self.error = "Live session initialization failed."
+                self.status = "failed"
+                raise
+
+    async def _initialize(self) -> None:
+        if self.society is None:
+            if not self.experiment_path.is_dir():
                 raise HTTPException(status_code=404, detail="Experiment not found")
 
             init_config_file = self.experiment_path / "init" / "init_config.json"
             steps_file = self.experiment_path / "init" / "steps.yaml"
+            if not init_config_file.is_file() or not steps_file.is_file():
+                raise HTTPException(status_code=404, detail="Experiment setup files are missing")
             config = self.runner._load_config(init_config_file)
             steps_config = self.runner._load_steps(steps_file)
-            self.runner._validate_environment(config, steps_config)
+            try:
+                self.runner._validate_environment(config, steps_config)
+            except SystemExit as exc:
+                # The CLI exits on invalid settings. Only fail this API request.
+                raise HTTPException(
+                    status_code=503,
+                    detail="Invalid experiment environment. Check the launcher logs and model settings.",
+                ) from exc
 
             if self.default_tick is None:
                 for step in steps_config.steps:
@@ -363,12 +383,12 @@ class LiveExperimentSession:
                 replay_writer=self.replay_writer,
             )
             await self.society.init()
-            await self._restore_from_replay_tail()
-            self.status = "waiting"
-            self._write_pid("waiting")
-            await self.broadcast(
-                _event("session_ready", status=self.to_status().model_dump())
-            )
+        await self._restore_from_replay_tail()
+        self.status = "waiting"
+        self._write_pid("waiting")
+        await self.broadcast(
+            _event("session_ready", status=self.to_status().model_dump())
+        )
 
     async def _restore_from_replay_tail(self) -> None:
         if self.society is None:
@@ -449,6 +469,9 @@ class LiveExperimentSession:
         )
         if status in ("stopped", "failed"):
             pid_data["end_time"] = datetime.now(timezone.utc).isoformat()
+            pid_data["auto_running"] = False
+        else:
+            pid_data.pop("end_time", None)
         self.pid_file.write_text(
             json.dumps(pid_data, indent=2, ensure_ascii=False),
             encoding="utf-8",
@@ -473,7 +496,7 @@ class LiveExperimentSession:
             self.remove_subscriber(websocket)
 
     def _ensure_ready(self) -> AgentSociety:
-        if self.society is None:
+        if self.society is None or self.status == "initializing":
             raise HTTPException(status_code=409, detail="Session is not ready")
         if self.status in ("stopped", "failed"):
             raise HTTPException(status_code=409, detail=f"Session is {self.status}")
@@ -488,6 +511,14 @@ class LiveExperimentSession:
             )
         return society
 
+    async def _advance_step(self, society: AgentSociety, tick: int) -> None:
+        # Announcing the step can itself block or be cancelled before society.step runs.
+        self._write_pid(self.status)
+        await self.broadcast(
+            _event("step_started", step=society.step_count, tick=tick, status=self.to_status().model_dump())
+        )
+        await asyncio.wait_for(society.step(tick), timeout=self._step_timeout)
+
     async def run_step(
         self, tick: Optional[int] = None, *, initial_only: bool = False
     ) -> LiveExperimentStatus:
@@ -498,23 +529,14 @@ class LiveExperimentSession:
             step_tick = tick or self.default_tick
             self.status = "running_step"
             self.current_command = "run-step"
-            self._write_pid(self.status)
-            await self.broadcast(
-                _event(
-                    "step_started",
-                    step=society.step_count,
-                    tick=step_tick,
-                    status=self.to_status().model_dump(),
-                )
-            )
             try:
-                await asyncio.wait_for(
-                    society.step(step_tick),
-                    timeout=self._step_timeout,
-                )
+                await self._advance_step(society, step_tick)
+            except asyncio.CancelledError:
+                await self._mark_failed(RuntimeError("Live step cancelled."))
+                raise
             except asyncio.TimeoutError as exc:
                 timeout_error = TimeoutError(
-                    f"Live run-step timed out after {self._step_timeout:.0f}s. "
+                    f"Live run-step timed out after {self._step_timeout:g}s. "
                     "The downstream agent service did not return a complete step."
                 )
                 await self._mark_failed(timeout_error)
@@ -1210,9 +1232,9 @@ class LiveExperimentSession:
             return self.to_status()
         self._ensure_waiting()
         self._pause_requested = False
+        self._write_pid("auto")
         self.status = "auto"
         self.current_command = "auto"
-        self._write_pid(self.status)
         self._auto_task = asyncio.create_task(self._auto_loop(request))
         await self.broadcast(
             _event("auto_started", status=self.to_status().model_dump())
@@ -1220,6 +1242,20 @@ class LiveExperimentSession:
         return self.to_status()
 
     async def _auto_loop(self, request: AutoRequest) -> None:
+        try:
+            await self._run_auto_steps(request)
+        finally:
+            # Between steps the last frame is complete and the session remains usable.
+            async with self._lock:
+                self._pause_requested = False
+                if self.status == "auto":
+                    self._auto_task = None
+                    self.status = "waiting"
+                    self.current_command = None
+                    self._write_pid(self.status)
+                    await self.broadcast(_event("auto_paused", status=self.to_status().model_dump()))
+
+    async def _run_auto_steps(self, request: AutoRequest) -> None:
         steps_run = 0
         while not self._pause_requested and not self._stopped:
             if request.max_steps is not None and steps_run >= request.max_steps:
@@ -1231,23 +1267,14 @@ class LiveExperimentSession:
                 step_tick = request.tick or self.default_tick
                 self.status = "auto"
                 self.current_command = "auto"
-                self._write_pid(self.status)
-                await self.broadcast(
-                    _event(
-                        "step_started",
-                        step=society.step_count,
-                        tick=step_tick,
-                        status=self.to_status().model_dump(),
-                    )
-                )
                 try:
-                    await asyncio.wait_for(
-                        society.step(step_tick),
-                        timeout=self._step_timeout,
-                    )
+                    await self._advance_step(society, step_tick)
+                except asyncio.CancelledError:
+                    await self._mark_failed(RuntimeError("Live auto step cancelled."))
+                    raise
                 except asyncio.TimeoutError:
                     timeout_error = TimeoutError(
-                        f"Live auto step timed out after {self._step_timeout:.0f}s. "
+                        f"Live auto step timed out after {self._step_timeout:g}s. "
                         "The downstream agent service did not return a complete step."
                     )
                     await self._mark_failed(timeout_error)
@@ -1269,16 +1296,6 @@ class LiveExperimentSession:
             if request.interval_ms > 0:
                 await asyncio.sleep(request.interval_ms / 1000)
 
-        async with self._lock:
-            if self.status not in ("failed", "stopped"):
-                self.status = "waiting"
-                self.current_command = None
-                self._write_pid(self.status)
-                await self.broadcast(
-                    _event("auto_paused", status=self.to_status().model_dump())
-                )
-        self._pause_requested = False
-
     async def pause(self) -> None:
         self._pause_requested = True
         if self._auto_task is None or self._auto_task.done():
@@ -1290,26 +1307,47 @@ class LiveExperimentSession:
                 _event("auto_paused", status=self.to_status().model_dump())
             )
 
+    async def _close_runtime(self) -> None:
+        try:
+            if self.society is not None:
+                await self.society.close()
+            elif self.replay_writer is not None:
+                # Startup can fail before ownership passes to AgentSociety.
+                await self.replay_writer.close()
+        finally:
+            self.society = None
+            self.replay_writer = None
+
+    async def _release_failed_runtime(self) -> None:
+        try:
+            await self._close_runtime()
+        except Exception:
+            logger.exception("Could not fully close failed live session")
+
     async def stop(self) -> LiveExperimentStatus:
         self._pause_requested = True
         self._stopped = True
-        async with self._lock:
+        async with self._init_lock, self._lock:
             if self.status != "stopped":
                 self.status = "stopped"
                 self.current_command = None
                 self._write_pid(self.status)
-            if self.society is not None:
-                await self.society.close()
-                self.society = None
-                self.replay_writer = None
+            await self._close_runtime()
             await self.broadcast(_event("status", status=self.to_status().model_dump()))
             return self.to_status()
 
     async def _mark_failed(self, exc: Exception) -> None:
         self.error = str(exc)
-        self.status = "failed"
         self.current_command = None
-        self._write_pid(self.status)
+        self._failed_status = self.to_status().model_copy(
+            update={"status": "failed", "auto_running": False}
+        )
+        try:
+            self._write_pid("failed")
+        except OSError:
+            logger.exception("Could not record live step failure")
+        await self._release_failed_runtime()
+        self.status = "failed"
         await self.broadcast(
             _event("error", message=str(exc), status=self.to_status().model_dump())
         )
