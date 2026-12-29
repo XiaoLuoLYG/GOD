@@ -38,6 +38,8 @@ export default {
         moveAnchor: '移动 {{location}} 锚点',
     },
     calibrate: {
+        mode: '校准工具',
+        size: '画笔大小',
         title: '校准',
         anchor: '锚点',
         walkable: '可走',

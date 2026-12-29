@@ -1260,6 +1260,20 @@
     font-weight: 700;
 }
 
+@media (max-width: 420px) {
+    .pixel-rail-tabs > .ant-tabs-nav {
+        padding-inline: 8px;
+    }
+
+    .pixel-rail-tabs .ant-tabs-tab {
+        font-size: 13px;
+    }
+
+    .pixel-rail-tabs.ant-tabs .ant-tabs-tab + .ant-tabs-tab {
+        margin-inline-start: 10px;
+    }
+}
+
 .pixel-rail-pane {
     gap: 12px;
     padding: 14px;

@@ -98,6 +98,10 @@ export default {
             noInteractions: "No available interactions",
         },
         topbar: {
+            speed: "Replay speed",
+            position: "Replay position",
+            previousStep: "Previous replay step",
+            nextStep: "Next replay step",
             play: "Play",
             pause: "Pause",
             runStep: "Run Step",

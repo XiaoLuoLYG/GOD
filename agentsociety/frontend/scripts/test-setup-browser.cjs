@@ -5,6 +5,24 @@ const test = require('node:test')
 require('./test-agent-builder-browser.cjs')
 const { chromium } = require('playwright-core')
 
+test('Setup updates the document language and title when switching languages', { timeout: 25000 }, async t => {
+  const { preview } = await import('vite')
+  const server = await preview({
+    root: join(__dirname, '..'), configFile: false, preview: { host: '127.0.0.1', port: 0 },
+  })
+  t.after(() => server.close())
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 320, height: 568 } })
+  page.setDefaultTimeout(8000)
+  await page.route('**/api/**', route => route.fulfill({ json: { setup_mode: true, model_config: {} } }))
+  await page.goto(server.resolvedUrls.local[0] + 'setup')
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-CN' && document.title === 'GOD 实验初始化')
+  await page.getByRole('button', { name: '切换到英文' }).click()
+  await page.waitForFunction(() => document.documentElement.lang === 'en' && document.title === 'GOD Experiment Setup')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+})
+
 test('Batch append syncs saved residents and retries without another import or save', { timeout: 30000 }, async t => {
   const { preview } = await import('vite')
   const server = await preview({

@@ -287,6 +287,23 @@
     min-width: 0;
 }
 
+.map-studio-brush-mode.ant-radio-group {
+    display: flex;
+}
+
+.map-studio-brush-mode .ant-radio-button-wrapper {
+    flex: 1;
+    min-width: 0;
+    height: auto;
+    padding: 6px 3px;
+    text-align: center;
+    line-height: 1.4;
+}
+
+.map-studio-workflow-controls .ant-radio-button-wrapper {
+    padding-inline: 8px;
+}
+
 .map-studio-workflow-card,
 .map-studio-workflow-card .ant-card-body {
     overflow: hidden;

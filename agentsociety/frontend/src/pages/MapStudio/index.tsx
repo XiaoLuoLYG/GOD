@@ -6,7 +6,7 @@ import {
     Form,
     Input,
     InputNumber,
-    Segmented,
+    Radio,
     Select,
     Space,
     Table,
@@ -147,6 +147,7 @@ const clampTile = (value: number, max: number) => Math.max(0, Math.min(max - 1, 
 export default function MapStudioPage() {
     const navigate = useNavigate();
     const { t, i18n } = useTranslation();
+    const fieldPrefix = React.useId();
     const copy = (key: string, values?: Record<string, unknown>) => (
         t(`mapStudio.${key}`, values) as string
     );
@@ -612,6 +613,7 @@ export default function MapStudioPage() {
                         disabled={busy}
                         min={0}
                         max={MAP_WIDTH - 1}
+                        aria-label={`${localizeName(record, language)} ${copy('calibrate.anchor')} X`}
                         value={record.anchor_tile.x}
                         onChange={(value) => updateDraftLocation(record.id, {
                             anchor_tile: { ...record.anchor_tile, x: Number(value || 0) },
@@ -622,6 +624,7 @@ export default function MapStudioPage() {
                         disabled={busy}
                         min={0}
                         max={MAP_HEIGHT - 1}
+                        aria-label={`${localizeName(record, language)} ${copy('calibrate.anchor')} Y`}
                         value={record.anchor_tile.y}
                         onChange={(value) => updateDraftLocation(record.id, {
                             anchor_tile: { ...record.anchor_tile, y: Number(value || 0) },
@@ -799,8 +802,9 @@ export default function MapStudioPage() {
                     <div className="map-studio-side">
                         <Card className="map-studio-card" title={<Space><RocketOutlined />{copy('generate.title')}</Space>}>
                             <Form layout="vertical">
-                                <Form.Item label={copy('generate.worldPrompt')}>
+                                <Form.Item label={copy('generate.worldPrompt')} htmlFor={`${fieldPrefix}-prompt`}>
                                     <Input.TextArea
+                                        id={`${fieldPrefix}-prompt`}
                                         rows={3}
                                         value={prompt}
                                         onChange={(event) => setPrompt(event.target.value)}
@@ -852,15 +856,17 @@ export default function MapStudioPage() {
                                             }
                                         />
                                         <div className="map-studio-field-grid image-config">
-                                            <Form.Item label="IMAGE_GEN_PROVIDER">
+                                            <Form.Item label="IMAGE_GEN_PROVIDER" htmlFor={`${fieldPrefix}-provider`}>
                                                 <Select
+                                                    id={`${fieldPrefix}-provider`}
                                                     value={imageConfig.image_provider}
                                                     onChange={(value) => setImageConfig((current) => ({ ...current, image_provider: value }))}
                                                     options={[{ value: 'openai', label: 'openai' }]}
                                                 />
                                             </Form.Item>
-                                            <Form.Item label="IMAGE_GEN_API_BASE">
+                                            <Form.Item label="IMAGE_GEN_API_BASE" htmlFor={`${fieldPrefix}-api-base`}>
                                                 <Input
+                                                    id={`${fieldPrefix}-api-base`}
                                                     value={imageConfig.image_api_base}
                                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_base: event.target.value }))}
                                                 />
@@ -870,8 +876,9 @@ export default function MapStudioPage() {
                                                 defaultModel={defaultImageModel}
                                                 onChange={(image_model) => setImageConfig((current) => ({ ...current, image_model }))}
                                             />
-                                            <Form.Item label="IMAGE_GEN_API_KEY">
+                                            <Form.Item label="IMAGE_GEN_API_KEY" htmlFor={`${fieldPrefix}-api-key`}>
                                                 <Input.Password
+                                                    id={`${fieldPrefix}-api-key`}
                                                     value={imageConfig.image_api_key}
                                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_key: event.target.value }))}
                                                     placeholder={imageConfigStatus.configured ? copy('imageConfig.keepExistingKey') : copy('imageConfig.apiKeyPlaceholder')}
@@ -934,26 +941,31 @@ export default function MapStudioPage() {
                                 )}
                             >
                                 <div className="map-studio-workflow-stack">
-                                    <Segmented
-                                        block
-                                        value={brushMode}
-                                        onChange={(value) => setBrushMode(value as BrushMode)}
-                                        options={[
-                                            { label: copy('calibrate.anchor'), value: 'anchor', icon: <AimOutlined /> },
-                                            { label: copy('calibrate.walkable'), value: 'walkable', icon: <CheckCircleOutlined /> },
-                                            { label: copy('calibrate.blocked'), value: 'blocked', icon: <BlockOutlined /> },
-                                        ]}
-                                    />
+                                    <div role="radiogroup" aria-label={copy('calibrate.mode')}>
+                                        <Radio.Group
+                                            className="map-studio-brush-mode"
+                                            name={`${fieldPrefix}-mode`}
+                                            value={brushMode}
+                                            onChange={(event) => setBrushMode(event.target.value)}
+                                        >
+                                            <Radio.Button value="anchor"><AimOutlined /> {copy('calibrate.anchor')}</Radio.Button>
+                                            <Radio.Button value="walkable"><CheckCircleOutlined /> {copy('calibrate.walkable')}</Radio.Button>
+                                            <Radio.Button value="blocked"><BlockOutlined /> {copy('calibrate.blocked')}</Radio.Button>
+                                        </Radio.Group>
+                                    </div>
                                     {renderCollisionHelp()}
                                     <div className="map-studio-workflow-controls">
-                                        <Segmented
-                                            value={brushSize}
-                                            onChange={(value) => setBrushSize(Number(value))}
-                                            options={[1, 3, 5].map((size) => ({
-                                                label: copy('calibrate.brushSize', { size }),
-                                                value: size,
-                                            }))}
-                                        />
+                                        <div role="radiogroup" aria-label={copy('calibrate.size')}>
+                                            <Radio.Group
+                                                name={`${fieldPrefix}-size`}
+                                                value={brushSize}
+                                                onChange={(event) => setBrushSize(event.target.value)}
+                                            >
+                                                {[1, 3, 5].map(size => (
+                                                    <Radio.Button key={size} value={size}>{copy('calibrate.brushSize', { size })}</Radio.Button>
+                                                ))}
+                                            </Radio.Group>
+                                        </div>
                                         <Button onClick={() => setShowCollisionOverlay((value) => !value)}>
                                             {copy(showCollisionOverlay ? 'calibrate.hideCollision' : 'calibrate.showCollision')}
                                         </Button>

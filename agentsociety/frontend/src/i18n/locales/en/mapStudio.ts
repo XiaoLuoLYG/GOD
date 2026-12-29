@@ -38,6 +38,8 @@ export default {
         moveAnchor: 'Move {{location}} anchor',
     },
     calibrate: {
+        mode: 'Calibration tool',
+        size: 'Brush size',
         title: 'Calibrate',
         anchor: 'Anchor',
         walkable: 'Walkable',

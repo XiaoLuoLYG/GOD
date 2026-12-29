@@ -1163,6 +1163,7 @@ export default function SetupPage() {
             width: 260,
             render: (_, record) => (
                 <Select
+                    aria-label={`${copy('edit.table.initialLocation')} #${record.agent_id}`}
                     value={getEnvModule(draft!).kwargs.initial_locations?.[String(record.agent_id)]}
                     options={locationOptions}
                     style={{ width: '100%' }}
@@ -1219,6 +1220,7 @@ export default function SetupPage() {
     const renderModelStep = () => (
         <Card className="setup-card" title={<Space><ApiOutlined />{copy('model.title')}</Space>}>
             <Alert
+                className="setup-model-notice"
                 type="info"
                 showIcon
                 message={copy('model.notice')}
@@ -1240,6 +1242,7 @@ export default function SetupPage() {
             />
             <Form form={modelForm} layout="vertical" disabled={modelBusy} onValuesChange={() => setConnectionResult(null)}>
                 <Form.Item
+                    className="setup-runtime-choice"
                     name="GOD_AGENT_BACKEND"
                     label={copy('model.residentRuntime')}
                     initialValue="jiuwenclaw"
@@ -1542,6 +1545,7 @@ export default function SetupPage() {
                             <div className="setup-map-picker">
                                 <Form.Item name="map_id" noStyle>
                                     <Select
+                                        aria-label={copy('basics.mapPackage')}
                                         options={mapOptions}
                                         placeholder="the_ville"
                                         optionFilterProp="label"
@@ -1784,6 +1788,7 @@ export default function SetupPage() {
                                     />
                                     <Input.TextArea
                                         rows={16}
+                                        aria-label={copy('edit.contextTab')}
                                         value={contextJsonText}
                                         status={contextJsonError ? 'error' : undefined}
                                         spellCheck={false}
@@ -1843,6 +1848,7 @@ export default function SetupPage() {
                                     <Col xs={24} lg={8}>
                                         <Text strong>{copy('edit.groupName')}</Text>
                                         <Input
+                                            aria-label={copy('edit.groupName')}
                                             value={env.kwargs.default_group_name}
                                             onChange={(event) => updateEnvField('default_group_name', event.target.value)}
                                             style={{ marginTop: 8 }}
@@ -1851,6 +1857,7 @@ export default function SetupPage() {
                                     <Col xs={12} lg={8}>
                                         <Text strong>{copy('edit.movementSpeed')}</Text>
                                         <InputNumber
+                                            aria-label={copy('edit.movementSpeed')}
                                             value={env.kwargs.movement_tiles_per_second}
                                             min={0.1}
                                             step={0.5}
@@ -1861,6 +1868,7 @@ export default function SetupPage() {
                                     <Col xs={12} lg={8}>
                                         <Text strong>{copy('edit.minSteps')}</Text>
                                         <InputNumber
+                                            aria-label={copy('edit.minSteps')}
                                             value={env.kwargs.movement_min_steps_per_trip}
                                             min={1}
                                             onChange={(value) => updateEnvField('movement_min_steps_per_trip', value)}
@@ -1877,6 +1885,7 @@ export default function SetupPage() {
                                 <>
                                     <Input.TextArea
                                         rows={16}
+                                        aria-label={copy('edit.stepsTab')}
                                         value={stepsJsonText}
                                         status={stepsJsonError ? 'error' : undefined}
                                         spellCheck={false}

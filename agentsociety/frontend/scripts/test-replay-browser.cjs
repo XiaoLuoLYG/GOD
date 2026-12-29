@@ -50,6 +50,9 @@ test('Replay keeps step, time and event together while a frame is pending', { ti
   await card.getByText('Closing').waitFor()
   await slider.press('Home')
   await card.getByText('Opening').waitFor()
+  await page.getByRole('combobox', { name: 'Replay speed' }).waitFor({ state: 'attached' })
+  assert.equal(await slider.getAttribute('aria-label'), 'Replay position')
+  assert.equal(await slider.getAttribute('aria-valuetext'), 'Replay step 1')
   await page.getByText('Play', { exact: true }).click()
   const middle = await pending.promise
   // Delay the response for longer than one playback interval.

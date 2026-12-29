@@ -98,6 +98,10 @@ export default {
             noInteractions: "暂无可交互动作",
         },
         topbar: {
+            speed: "播放速度",
+            position: "回放进度",
+            previousStep: "回放上一步",
+            nextStep: "回放下一步",
             play: "播放",
             pause: "暂停",
             runStep: "运行一步",
