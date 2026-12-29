@@ -31,6 +31,7 @@ Example::
 
 import asyncio
 from abc import ABC, abstractmethod
+from contextlib import AsyncExitStack
 from datetime import datetime
 from functools import cached_property
 from typing import (
@@ -61,6 +62,7 @@ try:
 except Exception:  # pragma: no cover - compatibility across litellm versions
     RouterRateLimitError = None
 
+from agentsociety2._step import run_step_tasks
 from agentsociety2.env.base import EnvBase
 from agentsociety2.config import get_llm_router, get_llm_router_and_model, get_model_name, extract_json
 from agentsociety2.logger import get_logger
@@ -272,15 +274,13 @@ class RouterBase(ABC):
         :param t: 本步结束后的仿真时间。
         """
         self.t = t
-        tasks = []
-        for env_module in self.env_modules:
-            tasks.append(env_module.step(tick, self.t))
-        await asyncio.gather(*tasks)
+        await run_step_tasks(*(module.step(tick, self.t) for module in self.env_modules))
 
     async def close(self):
         """关闭路由器（关闭所有环境模块）。"""
-        for env_module in self.env_modules:
-            await env_module.close()
+        async with AsyncExitStack() as stack:
+            for module in reversed(self.env_modules):
+                stack.push_async_callback(module.close)
 
     def get_tool_call_history(self) -> List[Dict[str, Any]]:
         """汇总所有环境模块的工具调用历史（按时间排序）。
