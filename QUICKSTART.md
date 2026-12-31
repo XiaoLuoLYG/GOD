@@ -76,12 +76,14 @@ Both built-ins work with the default install. For statistical reports or trainin
 
 On the **Model** page, choose a resident runtime and enter the settings below. Choose **OpenAI-compatible API** to skip the JiuwenSwarm download. **Test Connection** sends a short message that may incur a charge. With Codex, it also tests a temporary Codex conversation. If the test fails, check the key, endpoint and model name, then retry. Saving after a failed test requires explicit confirmation.
 
-Click **Save and Choose Experiment** or **Use Saved Settings**. Open **Browse Built-Ins** and choose how to run the experiment.
+Click **Save and Choose Experiment** or **Use Saved Settings**. Choose the town or campus directly on desktop. On narrow screens, open **Browse Built-Ins** first.
 
 - **Start Now** uses the saved roster size shown on the button. The first step runs automatically. More residents can mean more model requests.
 - **Customize a New Experiment** uses the selected map. For a small trial, set **Agent count** to 1 on the next page. Generate and review the draft, then select **Save and Launch**. This creates a separate experiment.
 
-GOD opens the control room when the first live frame is ready. Download an ExperimentPack from [GitHub Releases](https://github.com/XiaoLuoLYG/GOD/releases/tag/public-site-packs) or [AtomGit Releases](https://atomgit.com/yigeluo/GOD/releases), then choose **Import Experiment Zip** on the same page.
+GOD opens the control room when the first live frame is ready. Run `start` again to pick up where you left off. If you reopen Setup, select **Resume** next to the experiment name.
+
+Download an ExperimentPack from [GitHub Releases](https://github.com/XiaoLuoLYG/GOD/releases/tag/public-site-packs) or [AtomGit Releases](https://atomgit.com/yigeluo/GOD/releases), then choose **Import Experiment Zip** on the same page.
 
 | Variable | Example |
 | --- | --- |
@@ -123,7 +125,7 @@ Run `./scripts/god.sh configure` (`.\scripts\god.cmd configure` on Windows) to c
 
 | Wizard choice | What you need |
 | --- | --- |
-| **JiuwenSwarm** | Enter your model settings. GOD downloads and verifies JiuwenSwarm v0.2.10 on first use, installs its dependencies and reuses it on restart. |
+| **JiuwenSwarm** | Enter your model settings. GOD downloads and verifies JiuwenSwarm v0.2.10 on first use and reuses it on restart. Each time the runtime starts it sends a short request to your model, which may incur a charge. |
 | **OpenAI-compatible API** | A model endpoint, key, and model name. Use a hosted or already-running local service. |
 | **Codex** | A recent Codex CLI and a local Codex sign-in. Run `codex login` if the wizard asks. Keep the GOD model settings for drafts and global summaries. [Install Codex CLI](https://learn.chatgpt.com/docs/codex/cli) |
 

@@ -5,7 +5,6 @@ import {
     Card,
     Checkbox,
     Col,
-    Divider,
     Form,
     Grid,
     Input,
@@ -27,7 +26,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import {
     ApiOutlined,
-    CheckCircleOutlined,
+    ExportOutlined,
     CompassOutlined,
     DeleteOutlined,
     EditOutlined,
@@ -38,7 +37,6 @@ import {
     LockOutlined,
     ReloadOutlined,
     RightOutlined,
-    RobotOutlined,
     SaveOutlined,
     ThunderboltOutlined,
     UserAddOutlined,
@@ -123,6 +121,7 @@ type SetupStatus = {
     model_config: Record<string, RedactedValue>;
     codex_status?: CodexStatus | null;
     current_experiment?: {
+        label?: string;
         hypothesis_id?: string;
         experiment_id?: string;
         workspace_path?: string;
@@ -283,11 +282,21 @@ const withDraftContext = (draft: DraftPayload, context: DraftPayload['experiment
     return next;
 };
 
+// Bundle only the project's own preview images. A frontend-only checkout can omit the site.
+const siteArt = import.meta.glob<string>([
+    '../../../../../docs/site/assets/logo_no_bg.png',
+    '../../../../../docs/site/assets/screenshots/map-{the-ville,pku}.png',
+], { eager: true, import: 'default', query: '?url' });
+
+const artwork = (path?: string) => path ? siteArt[`../../../../../docs/site/${path}`] : undefined;
+const logo = artwork('assets/logo_no_bg.png');
+const townPreview = artwork('assets/screenshots/map-the-ville.png');
+
 const BASICS_STORAGE_KEY = 'god.setup.basics';
 
 const defaultBasicsZh: BasicsForm = {
-    title: 'Virtual Eden Civic Morning',
-    background: '请生成一个明亮、边界清晰的虚拟小镇晨间协作实验：居民、店主、学生和协调员围绕公共通知、日常任务和互助事件行动，重点观察信息传播、协作和情绪变化。',
+    title: '小镇的早晨',
+    background: '镇上临时调整了集市时间。居民、店主和学生会先通知谁？观察消息怎样传开，谁会帮忙。',
     agent_count: 10,
     map_id: 'the_ville',
     language: 'zh',
@@ -299,27 +308,28 @@ const defaultBasicsZh: BasicsForm = {
 };
 
 const defaultBasicsEn: BasicsForm = {
-    title: 'Virtual Eden Civic Morning',
-    background: 'Generate a bright, bounded virtual-town civic morning. Residents, shopkeepers, students, and coordinators respond to public notices, daily tasks, and mutual-aid events. Focus on information flow, cooperation, and emotional changes.',
-    agent_count: 10,
-    map_id: 'the_ville',
+    ...defaultBasicsZh,
+    title: 'Morning in The Ville',
+    background: 'The market opening time has changed. Who do residents, shopkeepers and students tell first? Follow how the news spreads and who lends a hand.',
     language: 'en',
-    start_t: '2026-05-11T08:20:00+08:00',
-    num_steps: 4,
-    tick: 1800,
-    movement_tiles_per_second: 8,
-    movement_min_steps_per_trip: 3,
 };
 
-const defaultBasics = defaultBasicsZh;
-
-const defaultBasicsForLanguage = (language?: string) => (
-    language?.startsWith('en') ? defaultBasicsEn : defaultBasicsZh
-);
+const defaultBasicsForLanguage = (language?: string, mapId?: string): BasicsForm => {
+    const base = language?.startsWith('en') ? defaultBasicsEn : defaultBasicsZh;
+    if (mapId !== 'pku') return base;
+    return {
+        ...base,
+        map_id: mapId,
+        title: base.language === 'en' ? 'A campus visit' : '校园来访',
+        background: base.language === 'en'
+            ? 'Visitors are arriving on campus this morning. How do students and staff coordinate the welcome, share route changes and keep classes on schedule?'
+            : '上午有访客到校。师生如何安排接待、通知路线变化，同时让其他同学按时上课？',
+    };
+};
 
 const normalizeBasicsValues = (
     values: Partial<BasicsForm> = {},
-    defaults: BasicsForm = defaultBasics
+    defaults: BasicsForm = defaultBasicsZh
 ): BasicsForm => ({
     title: String(values.title || defaults.title).trim() || defaults.title,
     background: String(values.background || defaults.background).trim() || defaults.background,
@@ -337,39 +347,39 @@ const normalizeBasicsValues = (
     ),
 });
 
-const withLocalizedBasicsText = (
-    values: Partial<BasicsForm>,
-    defaults: BasicsForm,
-): BasicsForm => normalizeBasicsValues({
-    ...values,
-    title: defaults.title,
-    background: defaults.background,
-    language: defaults.language,
-}, defaults);
+// Only replace an untouched example. The user may be writing in a different language from the UI.
+const adaptExample = (values: BasicsForm, mapId: string, language = values.language): BasicsForm => {
+    const previous = defaultBasicsForLanguage(values.language, values.map_id);
+    const next = defaultBasicsForLanguage(language, mapId);
+    const untouched = values.title === previous.title && values.background === previous.background;
+    return untouched
+        ? { ...values, map_id: mapId, language, title: next.title, background: next.background }
+        : { ...values, map_id: mapId };
+};
 
-const loadStoredBasics = (defaults: BasicsForm = defaultBasics): BasicsForm => {
-    if (typeof window === 'undefined') {
-        return defaults;
-    }
+const loadStoredBasics = (defaults: BasicsForm) => {
+    const empty = { values: defaults, languageSelected: false };
     try {
         const raw = window.localStorage.getItem(BASICS_STORAGE_KEY);
-        if (!raw) {
-            return defaults;
-        }
-        const normalized = normalizeBasicsValues(JSON.parse(raw), defaults);
-        return normalized.language !== defaults.language
-            ? withLocalizedBasicsText(normalized, defaults)
-            : normalized;
+        if (!raw) return empty;
+        const stored = JSON.parse(raw);
+        const values = normalizeBasicsValues(stored, defaults);
+        const languageSelected = stored.languageSelected === true;
+        return {
+            values: languageSelected ? values : adaptExample(values, values.map_id, defaults.language),
+            languageSelected,
+        };
     } catch {
-        return defaults;
+        return empty;
     }
 };
 
-const saveStoredBasics = (values: BasicsForm) => {
-    if (typeof window === 'undefined') {
-        return;
+const saveStoredBasics = (values: BasicsForm, languageSelected: boolean) => {
+    try {
+        window.localStorage.setItem(BASICS_STORAGE_KEY, JSON.stringify({ ...values, languageSelected }));
+    } catch {
+        // The active form still works if this browser blocks local storage.
     }
-    window.localStorage.setItem(BASICS_STORAGE_KEY, JSON.stringify(values));
 };
 
 const PENDING_LAUNCH_STORAGE_KEY = 'god.setup.pendingLaunch';
@@ -409,19 +419,6 @@ const replayPathForLaunch = (result: LaunchResult) => (
     `/pixel-replay/${encodeURIComponent(result.hypothesis_id)}/${encodeURIComponent(result.experiment_id)}?workspace_path=${encodeURIComponent(result.workspace_path)}`
 );
 
-const basicsMatch = (left: BasicsForm, right: BasicsForm) => (
-    left.title === right.title
-    && left.background === right.background
-    && left.agent_count === right.agent_count
-    && left.map_id === right.map_id
-    && left.language === right.language
-    && left.start_t === right.start_t
-    && left.num_steps === right.num_steps
-    && left.tick === right.tick
-    && left.movement_tiles_per_second === right.movement_tiles_per_second
-    && left.movement_min_steps_per_trip === right.movement_min_steps_per_trip
-);
-
 export default function SetupPage() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -434,6 +431,7 @@ export default function SetupPage() {
         [i18n.language]
     );
     const screens = Grid.useBreakpoint();
+    const desktop = !!screens.lg;
     const [messageApi, messageContextHolder] = message.useMessage();
     const [status, setStatus] = useState<SetupStatus | null>(null);
     const [restoredPendingLaunch] = useState(readPendingLaunch);
@@ -452,6 +450,9 @@ export default function SetupPage() {
     const [publishing, setPublishing] = useState(false);
     const [builtinModalOpen, setBuiltinModalOpen] = useState(false);
     const [startingBuiltin, setStartingBuiltin] = useState<string | null>(null);
+    useEffect(() => {
+        if (desktop) setBuiltinModalOpen(false);
+    }, [desktop]);
     const [latestDraftAvailable, setLatestDraftAvailable] = useState(false);
     const [launchPending, setLaunchPending] = useState<PendingLaunch | null>(restoredPendingLaunch);
     const [packageImportOpen, setPackageImportOpen] = useState<false | 'map' | 'experiment'>(false);
@@ -471,9 +472,10 @@ export default function SetupPage() {
     const { value: steps, error: stepsJsonError } = useMemo(
         () => readDraftField(stepsJsonText, 'steps'), [stepsJsonText],
     );
-    const [basicsValues, setBasicsValues] = useState<BasicsForm>(() => loadStoredBasics(localizedDefaultBasics));
+    const [initialBasics] = useState(() => loadStoredBasics(localizedDefaultBasics));
+    const languageSelected = useRef(initialBasics.languageSelected);
+    const [basicsValues, setBasicsValues] = useState(initialBasics.values);
     const basicsRef = useRef<BasicsForm>(basicsValues);
-    const previousDefaultBasicsRef = useRef<BasicsForm>(localizedDefaultBasics);
     const requestedMapId = String(searchParams.get('map_id') || '').trim();
     const [agentInitialValues, setAgentInitialValues] = useState<AgentFormValues | null>(null);
     const [modelForm] = Form.useForm<ModelForm>();
@@ -490,7 +492,7 @@ export default function SetupPage() {
         && status.model_config.GOD_LLM_MODEL?.configured;
     const [basicsForm] = Form.useForm<BasicsForm>();
     const selectedMapId = String(
-        draft?.init_config?.env_modules?.[0]?.kwargs?.map_id
+        (currentStep >= 4 && draft?.init_config?.env_modules?.[0]?.kwargs?.map_id)
         || basicsValues.map_id
         || status?.selected_map_id
         || 'the_ville'
@@ -515,17 +517,28 @@ export default function SetupPage() {
             defaultValue: defaultExperimentLocale(item).label || item.label,
         }) as string
     );
+    const builtinFor = (experiment?: SetupStatus['current_experiment']) => (
+        experiment?.hypothesis_id ? status?.default_experiments?.find(item =>
+            item.hypothesis_id === experiment.hypothesis_id && item.experiment_id === experiment.experiment_id
+            && (!item.workspace_path || !experiment.workspace_path || item.workspace_path === experiment.workspace_path)
+        ) : undefined
+    );
+    const current = status?.current_experiment;
+    const currentBuiltin = builtinFor(current);
+    const currentName = currentBuiltin ? defaultExperimentLabel(currentBuiltin) : current?.label || current?.hypothesis_id;
+    const launching = builtinFor(launchPending);
+    const canResume = status?.setup_mode && status.can_resume_current;
     const defaultExperimentDescription = (item: NonNullable<SetupStatus['default_experiments']>[number]) => (
         t(`setup.defaultExperiments.${item.key}.description`, {
             defaultValue: defaultExperimentLocale(item).description
                 || item.description
-                || `${item.hypothesis_id} / ${item.experiment_id}`,
+                || [item.hypothesis_id, item.experiment_id].filter(Boolean).join(' / '),
         }) as string
     );
     const mapOptions = useMemo(() => (
         (status?.maps || []).map((item) => ({
             value: item.map_id,
-            label: `${mapDisplayName(item)} (${item.location_count}/${item.interaction_count})`,
+            label: mapDisplayName(item),
             disabled: !item.validation_status?.ok,
         }))
     ), [i18n.language, status?.maps]);
@@ -576,12 +589,10 @@ export default function SetupPage() {
                 : false;
             const selectedMapExists = (payload.maps || []).some((item) => item.map_id === selectedMapId);
             if (requestedMapExists) {
-                syncBasicsValues({ ...storedBasics, map_id: requestedMapId });
-                basicsForm.setFieldsValue({ map_id: requestedMapId });
+                basicsForm.setFieldsValue(syncBasicsValues(adaptExample(storedBasics, requestedMapId)));
                 setCurrentStep(2);
             } else if (selectedMapExists && storedBasics.map_id === defaultMapId && selectedMapId !== defaultMapId) {
-                syncBasicsValues({ ...storedBasics, map_id: selectedMapId });
-                basicsForm.setFieldsValue({ map_id: selectedMapId });
+                basicsForm.setFieldsValue(syncBasicsValues(adaptExample(storedBasics, selectedMapId)));
             }
             modelForm.setFieldsValue({
                 GOD_LLM_API_KEY: '',
@@ -674,32 +685,35 @@ export default function SetupPage() {
 
     const saveModelConfig = async (resumeCurrent = false) => {
         if (saveDisabled) return;
-        const values = await validateModel();
-        if (!values) return;
-        setSavingModel(true);
         try {
-            const payload = await persistModelConfig(values);
-            setStatus(payload);
-            setCodexStatus(payload.codex_status || null);
-            modelForm.setFieldsValue({ GOD_LLM_API_KEY: '', GOD_EMBEDDING_API_KEY: '' });
-            setModelEdited(false);
-            setAcceptFailedTest(false);
-            setConnectionResult(null);
-            if (resumeCurrent) {
+            if (!resumeCurrent || !canUseSavedModel) {
+                const values = await validateModel();
+                if (!values) return;
+                setSavingModel(true);
+                const payload = await persistModelConfig(values);
+                setStatus(payload);
+                setCodexStatus(payload.codex_status || null);
+                modelForm.setFieldsValue({ GOD_LLM_API_KEY: '', GOD_EMBEDDING_API_KEY: '' });
+                setModelEdited(false);
+                setAcceptFailedTest(false);
+                setConnectionResult(null);
+                if (!resumeCurrent) {
+                    messageApi.success(copy('messages.modelSaved'));
+                    setCurrentStep(1);
+                    return;
+                }
                 if (!payload.model_config.GOD_LLM_API_KEY?.configured) {
                     messageApi.warning(copy('messages.apiKeyRequired'));
                     return;
                 }
-                const result = await fetchJson<LaunchResult>('/api/v1/god/setup/start-request', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: '{}',
-                });
-                completeLaunch(result, true, 0);
-                return;
             }
-            messageApi.success(copy('messages.modelSaved'));
-            setCurrentStep(1);
+            setSavingModel(true);
+            const result = await fetchJson<LaunchResult>('/api/v1/god/setup/start-request', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}',
+            });
+            completeLaunch(result, true, 0);
         } catch (error) {
             messageApi.error(copy(
                 resumeCurrent ? 'messages.resumeCurrentFailed' : 'messages.saveModelFailed',
@@ -748,7 +762,7 @@ export default function SetupPage() {
         const normalized = normalizeBasicsValues(values, localizedDefaultBasics);
         basicsRef.current = normalized;
         setBasicsValues(normalized);
-        saveStoredBasics(normalized);
+        saveStoredBasics(normalized, languageSelected.current);
         return normalized;
     };
 
@@ -756,7 +770,7 @@ export default function SetupPage() {
         setPackageImportOpen(false);
         const nextStatus = await loadStatus();
         if (result.package_type === 'map' && result.resource_id) {
-            const normalized = syncBasicsValues({ ...basicsRef.current, map_id: result.resource_id });
+            const normalized = syncBasicsValues(adaptExample(basicsRef.current, result.resource_id));
             basicsForm.setFieldsValue(normalized);
             setCurrentStep(2);
         }
@@ -808,12 +822,9 @@ export default function SetupPage() {
                 resetDraftInputs();
             }
             setDraft((current) => (!current || navigateToDraft ? nextDraft : current));
-            if (payload.basics) {
-                const latestMatchesUiLanguage = payload.basics.language === localizedDefaultBasics.language;
-                if (navigateToDraft || latestMatchesUiLanguage) {
-                    const normalized = syncBasicsValues({ ...basicsRef.current, ...payload.basics });
-                    basicsForm.setFieldsValue(normalized);
-                }
+            if (navigateToDraft && payload.basics) {
+                if (payload.basics.language) languageSelected.current = true;
+                basicsForm.setFieldsValue(syncBasicsValues({ ...basicsRef.current, ...payload.basics }));
             }
             if (navigateToDraft) {
                 setCurrentStep(4);
@@ -826,23 +837,14 @@ export default function SetupPage() {
     };
 
     useEffect(() => {
-        const previousDefaults = previousDefaultBasicsRef.current;
-        if (basicsRef.current.language !== localizedDefaultBasics.language) {
-            const next = withLocalizedBasicsText(basicsRef.current, localizedDefaultBasics);
-            basicsRef.current = next;
-            setBasicsValues(next);
-            saveStoredBasics(next);
-            basicsForm.setFieldsValue(next);
-            previousDefaultBasicsRef.current = localizedDefaultBasics;
-            return;
-        }
-        if (basicsMatch(basicsRef.current, previousDefaults)) {
-            basicsRef.current = localizedDefaultBasics;
-            setBasicsValues(localizedDefaultBasics);
-            saveStoredBasics(localizedDefaultBasics);
-            basicsForm.setFieldsValue(localizedDefaultBasics);
-        }
-        previousDefaultBasicsRef.current = localizedDefaultBasics;
+        const current = basicsRef.current;
+        if (languageSelected.current || current.language === localizedDefaultBasics.language) return;
+        const next = adaptExample(current, current.map_id, localizedDefaultBasics.language);
+        if (next.language === current.language) return;
+        basicsRef.current = next;
+        setBasicsValues(next);
+        saveStoredBasics(next, false);
+        basicsForm.setFieldsValue(next);
     }, [basicsForm, localizedDefaultBasics]);
 
     const persistBasicsFromForm = async () => {
@@ -855,14 +857,12 @@ export default function SetupPage() {
     const goToStep = async (targetStep: number) => {
         if (currentStep === 0 && targetStep > 0) {
             if (modelBusy) return;
-            if (modelEdited || testFailed) {
+            if (!canUseSavedModel) {
                 messageApi.warning(copy('model.saveFirst'));
                 return;
             }
         }
-        if (targetStep !== currentStep) {
-            abandonPendingLaunch();
-        }
+        if (startingBuiltin || generating || publishing || launchPending) return;
         if (currentStep === 2 && targetStep > 2) {
             try {
                 await persistBasicsFromForm();
@@ -933,10 +933,7 @@ export default function SetupPage() {
 
     const openBuiltinFromScratch = (item: BuiltInExperiment) => {
         abandonPendingLaunch();
-        const normalized = syncBasicsValues({
-            ...basicsRef.current,
-            map_id: item.map_id,
-        });
+        const normalized = syncBasicsValues(adaptExample(basicsRef.current, item.map_id));
         basicsForm.setFieldsValue(normalized);
         setBuiltinModalOpen(false);
         setCurrentStep(2);
@@ -1242,26 +1239,47 @@ export default function SetupPage() {
         },
     ];
 
+    const examples = (
+        <aside className="setup-examples" aria-label={copy('model.examples')}>
+            <strong>{copy('model.examples')}</strong>
+            {(['god-town', 'kev'] as const).map(slug => (
+                <a
+                    key={slug}
+                    href={`https://xiaoluolyg.github.io/GOD/replays/${slug}/?lang=${i18n.language?.startsWith('zh') ? 'zh' : 'en'}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    {desktop && slug === 'god-town' && townPreview && <img src={townPreview} alt="" />}
+                    <span>{copy(slug === 'kev' ? 'model.kev' : 'model.replay')} <ExportOutlined /></span>
+                </a>
+            ))}
+            <details className="setup-offline">
+                <summary>{copy('model.offline')}</summary>
+                <div>{copy('model.offlineHint')}</div>
+                <Text code copyable>{windows ? 'py scripts/preview.py' : 'python3 scripts/preview.py'}</Text>
+            </details>
+        </aside>
+    );
+
     const renderModelStep = () => (
-        <Card className="setup-card" title={<Space><ApiOutlined />{copy('model.title')}</Space>}>
-            <div className="setup-examples">
-                <strong>{copy('model.examples')}</strong>
-                {(['god-town', 'kev'] as const).map(slug => (
-                    <a
-                        key={slug}
-                        href={`https://xiaoluolyg.github.io/GOD/replays/${slug}/?lang=${i18n.language?.startsWith('zh') ? 'zh' : 'en'}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
+        <Card className="setup-card setup-model" title={
+            <div className="setup-model-title">
+                {copy('model.title')}
+                {canResume && canUseSavedModel && (
+                    <Button
+                        type="primary"
+                        title={currentName}
+                        icon={<PlayCircleOutlined aria-hidden />}
+                        loading={savingModel}
+                        disabled={saveDisabled}
+                        onClick={() => void saveModelConfig(true)}
                     >
-                        {copy(slug === 'kev' ? 'model.kev' : 'model.replay')}
-                    </a>
-                ))}
-                <details className="setup-offline">
-                    <summary>{copy('model.offline')}</summary>
-                    <div>{copy('model.offlineHint')}</div>
-                    <Text code copyable>{windows ? 'py scripts/preview.py' : 'python3 scripts/preview.py'}</Text>
-                </details>
+                        {currentName ? copy('model.continueNamed', { name: currentName }) : copy('model.continueCurrent')}
+                    </Button>
+                )}
             </div>
+        }>
+            {!desktop && examples}
             <Form
                 form={modelForm}
                 layout="vertical"
@@ -1325,7 +1343,7 @@ export default function SetupPage() {
                 >
                     <summary style={{ cursor: 'pointer' }}>{copy('model.godServiceSettings')}</summary>
                     <Row gutter={16} style={{ marginTop: 12 }}>
-                        <Col xs={24} lg={8}>
+                        <Col span={24}>
                             <Form.Item
                                 name="GOD_LLM_API_KEY"
                                 label={formLabel(copy('model.apiKey'), copy('model.apiKeyTooltip'))}
@@ -1336,7 +1354,7 @@ export default function SetupPage() {
                                 <Input.Password placeholder={status?.model_config.GOD_LLM_API_KEY?.configured ? copy('model.apiKeyConfiguredPlaceholder') : copy('model.apiKeyPlaceholder')} />
                             </Form.Item>
                         </Col>
-                        <Col xs={24} lg={8}>
+                        <Col xs={24} md={12}>
                             <Form.Item
                                 name="GOD_LLM_API_BASE"
                                 label={formLabel(copy('model.apiBase'), copy('model.apiBaseTooltip'))}
@@ -1345,7 +1363,7 @@ export default function SetupPage() {
                                 <Input />
                             </Form.Item>
                         </Col>
-                        <Col xs={24} lg={8}>
+                        <Col xs={24} md={12}>
                             <Form.Item
                                 name="GOD_LLM_MODEL"
                                 label={formLabel(copy('model.modelName'), copy('model.modelTooltip'))}
@@ -1431,22 +1449,26 @@ export default function SetupPage() {
                 </details>
                 <span id="setup-test-cost">{copy('model.notice')}</span>
             </div>
-            <Space wrap className="setup-model-actions">
+            <Space wrap className="setup-model-actions setup-actions">
                 <Button aria-describedby="setup-test-cost" icon={<ApiOutlined />} loading={testingConnection} disabled={modelBusy || !status} onClick={() => void testConnection()}>
                     {copy('model.testConnection')}
                 </Button>
-                {status?.setup_mode && status.can_resume_current && (
+                {canResume && !canUseSavedModel && (
                     <Button type="primary" loading={savingModel} disabled={saveDisabled} onClick={() => void saveModelConfig(true)}>
                         {copy('model.resumeCurrent')}
                     </Button>
                 )}
                 {canUseSavedModel ? (
-                    <Button disabled={saveDisabled} onClick={() => void goToStep(1)}>
+                    <Button
+                        type={canResume ? 'default' : 'primary'}
+                        disabled={saveDisabled}
+                        onClick={() => void goToStep(1)}
+                    >
                         {copy('model.useSaved')}
                     </Button>
                 ) : (
                     <Button
-                        type={status?.setup_mode && status.can_resume_current ? 'default' : 'primary'}
+                        type={canResume ? 'default' : 'primary'}
                         icon={<SaveOutlined />}
                         loading={savingModel}
                         disabled={saveDisabled}
@@ -1469,19 +1491,15 @@ export default function SetupPage() {
         />
     );
 
-    const renderBuiltInExperimentModal = () => (
-        <Modal
-            title={copy('choice.builtinModalTitle')}
-            open={builtinModalOpen}
-            onCancel={() => { if (!startingBuiltin) setBuiltinModalOpen(false); }}
-            footer={null}
-            width="min(860px, 92vw)"
-        >
-            {switchHelp}
-            {status?.setup_mode && <Paragraph>{copy('choice.rosterHint')}</Paragraph>}
+    const renderBuiltIns = () => (
+        <>
+            {status?.setup_mode && !!status.default_experiments?.length && (
+                <Paragraph className="setup-roster-hint">{copy('choice.rosterHint')}</Paragraph>
+            )}
             <div className="setup-built-in-list">
                 {(status?.default_experiments || []).map((item) => (
                     <div className="setup-built-in-item" key={item.key}>
+                        {desktop && artwork(item.image) && <img src={artwork(item.image)} alt="" />}
                         <Space direction="vertical" size={10} style={{ width: '100%' }}>
                             <Space wrap>
                                 <Title level={4} style={{ margin: 0 }}>{defaultExperimentLabel(item)}</Title>
@@ -1517,27 +1535,52 @@ export default function SetupPage() {
                     </div>
                 ))}
             </div>
+        </>
+    );
+
+    const renderBuiltInExperimentModal = () => (
+        <Modal
+            title={copy('choice.builtinModalTitle')}
+            open={builtinModalOpen}
+            onCancel={() => { if (!startingBuiltin) setBuiltinModalOpen(false); }}
+            footer={null}
+            width="min(860px, 92vw)"
+        >
+            {switchHelp}
+            {renderBuiltIns()}
         </Modal>
     );
 
+    const openDraft = async () => {
+        if (draft) {
+            setCurrentStep(4);
+        } else if (!await loadLatestDraft(true)) {
+            messageApi.info(copy('generate.noDraft'));
+        }
+    };
+
     const renderExperimentChoiceStep = () => (
-        <Card className="setup-card" title={<Space><ExperimentOutlined />{copy('choice.title')}</Space>}>
+        <Card className="setup-card setup-picker" title={copy('choice.title')}>
             {switchHelp || (status?.current_experiment?.hypothesis_id && (
                 <Alert type="warning" showIcon message={copy('choice.notice')} style={{ marginBottom: 16 }} />
             ))}
+            {desktop && renderBuiltIns()}
             <div className="setup-choice-grid">
-                <Button
-                    className="setup-choice"
-                    icon={<ExperimentOutlined />}
-                    disabled={!!launchPending}
-                    onClick={() => setBuiltinModalOpen(true)}
-                >
-                    {copy('choice.chooseBuiltin')}
-                    <RightOutlined aria-hidden />
-                </Button>
+                {!desktop && (
+                    <Button
+                        className="setup-choice"
+                        icon={<ExperimentOutlined />}
+                        disabled={!!launchPending}
+                        onClick={() => setBuiltinModalOpen(true)}
+                    >
+                        {copy('choice.chooseBuiltin')}
+                        <RightOutlined aria-hidden />
+                    </Button>
+                )}
                 <Button
                     className="setup-choice"
                     icon={<ImportOutlined />}
+                    disabled={!!launchPending || !!startingBuiltin}
                     onClick={() => setPackageImportOpen('experiment')}
                 >
                     {copy('choice.importExperiment')}
@@ -1547,6 +1590,7 @@ export default function SetupPage() {
                 <Button
                     className="setup-choice"
                     icon={<EditOutlined />}
+                    disabled={!!launchPending || !!startingBuiltin}
                     onClick={() => {
                         abandonPendingLaunch();
                         setCurrentStep(2);
@@ -1555,22 +1599,41 @@ export default function SetupPage() {
                     {copy('choice.createCustom')}
                     <RightOutlined aria-hidden />
                 </Button>
+                {desktop && (draft || latestDraftAvailable) && (
+                    <Button
+                        className="setup-choice"
+                        icon={<EditOutlined />}
+                        disabled={!!launchPending || !!startingBuiltin}
+                        onClick={() => void openDraft()}
+                    >
+                        {copy('generate.viewDraft')}
+                        <RightOutlined aria-hidden />
+                    </Button>
+                )}
             </div>
         </Card>
     );
 
     const renderBasicsStep = () => (
-        <Card className="setup-card" title={<Space><ExperimentOutlined />{copy('basics.title')}{help(copy('basics.notice'))}</Space>}>
+        <Card className="setup-card" title={<Space>{copy('basics.title')}{help(copy('basics.notice'))}</Space>}>
             <Form
                 form={basicsForm}
                 layout="vertical"
                 initialValues={basicsValues}
-                onValuesChange={(_, allValues) => {
-                    syncBasicsValues({ ...basicsRef.current, ...allValues });
+                onValuesChange={(changed, allValues) => {
+                    const current = basicsRef.current;
+                    if (changed.language) languageSelected.current = true;
+                    if (changed.map_id || changed.language) {
+                        const next = adaptExample(current, changed.map_id || current.map_id, changed.language);
+                        basicsForm.setFieldsValue({ title: next.title, background: next.background });
+                        syncBasicsValues({ ...current, ...allValues, title: next.title, background: next.background });
+                    } else {
+                        syncBasicsValues({ ...current, ...allValues });
+                    }
                 }}
             >
                 <Row gutter={16}>
-                    <Col xs={24} lg={12}>
+                    <Col xs={24} lg={8}>
                         <Form.Item
                             name="title"
                             label={formLabel(copy('basics.experimentTitle'), copy('basics.experimentTitleTooltip'))}
@@ -1613,46 +1676,6 @@ export default function SetupPage() {
                     </Col>
                     <Col xs={12} lg={4}>
                         <Form.Item
-                            name="num_steps"
-                            label={formLabel(copy('basics.initialSteps'), copy('basics.initialStepsTooltip'))}
-                        >
-                            <InputNumber min={1} max={100} placeholder="4" style={{ width: '100%' }} />
-                        </Form.Item>
-                    </Col>
-                    <Col xs={12} lg={4}>
-                        <Form.Item
-                            name="tick"
-                            label={formLabel(copy('basics.tick'), copy('basics.tickTooltip'))}
-                        >
-                            <InputNumber min={1} placeholder="1800" style={{ width: '100%' }} />
-                        </Form.Item>
-                    </Col>
-                    <Col xs={24} lg={8}>
-                        <Form.Item
-                            name="start_t"
-                            label={formLabel(copy('basics.startTime'), copy('basics.startTimeTooltip'))}
-                        >
-                            <Input placeholder="2026-05-11T08:20:00+08:00" />
-                        </Form.Item>
-                    </Col>
-                    <Col xs={12} lg={4}>
-                        <Form.Item
-                            name="movement_tiles_per_second"
-                            label={formLabel(copy('basics.movementSpeed'), copy('basics.movementSpeedTooltip'))}
-                        >
-                            <InputNumber min={0.1} step={0.5} placeholder="8" style={{ width: '100%' }} />
-                        </Form.Item>
-                    </Col>
-                    <Col xs={12} lg={4}>
-                        <Form.Item
-                            name="movement_min_steps_per_trip"
-                            label={formLabel(copy('basics.minSteps'), copy('basics.minStepsTooltip'))}
-                        >
-                            <InputNumber min={1} placeholder="3" style={{ width: '100%' }} />
-                        </Form.Item>
-                    </Col>
-                    <Col xs={24} lg={8}>
-                        <Form.Item
                             name="language"
                             label={formLabel(copy('basics.outputLanguage'), copy('basics.outputLanguageTooltip'))}
                         >
@@ -1665,12 +1688,57 @@ export default function SetupPage() {
                             label={formLabel(copy('basics.background'), copy('basics.backgroundTooltip'))}
                         >
                             <Input.TextArea
-                                rows={8}
+                                rows={4}
                                 placeholder={copy('basics.backgroundPlaceholder')}
                             />
                         </Form.Item>
                     </Col>
                 </Row>
+                <details className="setup-timing">
+                    <summary>{copy('basics.timing')}</summary>
+                    <Row gutter={16}>
+                        <Col xs={12} lg={4}>
+                            <Form.Item
+                                name="num_steps"
+                                label={formLabel(copy('basics.initialSteps'), copy('basics.initialStepsTooltip'))}
+                            >
+                                <InputNumber min={1} max={100} placeholder="4" style={{ width: '100%' }} />
+                            </Form.Item>
+                        </Col>
+                        <Col xs={12} lg={4}>
+                            <Form.Item
+                                name="tick"
+                                label={formLabel(copy('basics.tick'), copy('basics.tickTooltip'))}
+                            >
+                                <InputNumber min={1} placeholder="1800" style={{ width: '100%' }} />
+                            </Form.Item>
+                        </Col>
+                        <Col xs={24} lg={8}>
+                            <Form.Item
+                                name="start_t"
+                                label={formLabel(copy('basics.startTime'), copy('basics.startTimeTooltip'))}
+                            >
+                                <Input placeholder="2026-05-11T08:20:00+08:00" />
+                            </Form.Item>
+                        </Col>
+                        <Col xs={12} lg={4}>
+                            <Form.Item
+                                name="movement_tiles_per_second"
+                                label={formLabel(copy('basics.movementSpeed'), copy('basics.movementSpeedTooltip'))}
+                            >
+                                <InputNumber min={0.1} step={0.5} placeholder="8" style={{ width: '100%' }} />
+                            </Form.Item>
+                        </Col>
+                        <Col xs={12} lg={4}>
+                            <Form.Item
+                                name="movement_min_steps_per_trip"
+                                label={formLabel(copy('basics.minSteps'), copy('basics.minStepsTooltip'))}
+                            >
+                                <InputNumber min={1} placeholder="3" style={{ width: '100%' }} />
+                            </Form.Item>
+                        </Col>
+                    </Row>
+                </details>
             </Form>
             {selectedMap && (selectedMap.validation_status?.ok ? (
                 <details className="setup-map-info">
@@ -1700,7 +1768,7 @@ export default function SetupPage() {
                     style={{ marginBottom: 16 }}
                 />
             )}
-            <Space wrap>
+            <Space wrap className="setup-actions">
                 <Button onClick={() => setCurrentStep(1)}>{copy('basics.back')}</Button>
                 <Button
                     type="primary"
@@ -1720,11 +1788,12 @@ export default function SetupPage() {
     );
 
     const renderGenerateStep = () => (
-        <Card className="setup-card" title={<Space><ExperimentOutlined />{copy('generate.title')}{help(copy('generate.description'))}</Space>}>
+        <Card className="setup-card" title={<Space>{copy('generate.title')}{help(copy('generate.description'))}</Space>}>
             <h2 className="setup-preview-title">{basicsValues.title}</h2>
             <dl className="setup-preview">
                 <div><dt>{copy('basics.mapPackage')}</dt><dd>{mapDisplayName(selectedMap)}</dd></div>
                 <div><dt>{copy('basics.agentCount')}</dt><dd>{basicsValues.agent_count}</dd></div>
+                <div><dt>{copy('basics.outputLanguage')}</dt><dd>{copy(basicsValues.language === 'zh' ? 'basics.chinese' : 'basics.english')}</dd></div>
                 <div><dt>{copy('basics.initialSteps')}</dt><dd>{basicsValues.num_steps}</dd></div>
                 <div><dt>{copy('basics.tick')}</dt><dd>{basicsValues.tick}</dd></div>
                 <div><dt>{copy('basics.startTime')}</dt><dd>{basicsValues.start_t}</dd></div>
@@ -1732,25 +1801,16 @@ export default function SetupPage() {
                 <div><dt>{copy('basics.minSteps')}</dt><dd>{basicsValues.movement_min_steps_per_trip}</dd></div>
             </dl>
             {basicsValues.background && <Paragraph className="setup-preview-background">{basicsValues.background}</Paragraph>}
-            <Space wrap>
-                <Button type="primary" icon={<ThunderboltOutlined />} loading={generating} onClick={generateDraft}>
-                    {copy('generate.generate')}
-                </Button>
-                <Button onClick={() => setCurrentStep(2)}>{copy('generate.back')}</Button>
+            <Space wrap className="setup-actions">
+                <Button onClick={() => setCurrentStep(2)} disabled={generating}>{copy('generate.back')}</Button>
                 <Button
-                    disabled={!draft && !latestDraftAvailable}
-                    onClick={async () => {
-                        if (draft) {
-                            setCurrentStep(4);
-                            return;
-                        }
-                        const loaded = await loadLatestDraft(true);
-                        if (!loaded) {
-                            messageApi.info(copy('generate.noDraft'));
-                        }
-                    }}
+                    disabled={generating || (!draft && !latestDraftAvailable)}
+                    onClick={() => void openDraft()}
                 >
                     {copy('generate.viewDraft')}
+                </Button>
+                <Button type="primary" icon={<ThunderboltOutlined />} loading={generating} onClick={generateDraft}>
+                    {copy('generate.generate')}
                 </Button>
             </Space>
         </Card>
@@ -1772,7 +1832,7 @@ export default function SetupPage() {
             setContextInput(jsonStringify({ ...context, [key]: value }));
         };
         return (
-            <Card className="setup-card" title={<Space><EditOutlined />{copy('edit.title')}</Space>}>
+            <Card className="setup-card" title={copy('edit.title')}>
                 {draft.warnings?.length > 0 && (
                     <Alert
                         type="warning"
@@ -1947,8 +2007,7 @@ export default function SetupPage() {
                         },
                     ]}
                 />
-                <Divider />
-                <Space wrap>
+                <Space wrap className="setup-actions">
                     <Button onClick={() => setCurrentStep(3)}>{copy('edit.backToGenerate')}</Button>
                     <Button
                         type="primary"
@@ -1969,7 +2028,7 @@ export default function SetupPage() {
     };
 
     const renderConfirmStep = () => (
-        <Card className="setup-card" title={<Space><CheckCircleOutlined />{copy('confirm.title')}</Space>}>
+        <Card className="setup-card" title={copy('confirm.title')}>
             {draft ? (
                 <>
                     <div className="setup-confirm-grid">
@@ -1990,8 +2049,8 @@ export default function SetupPage() {
                         <summary>{copy('confirm.safeCopyTitle')}</summary>
                         {copy('confirm.safeCopyDescription')}
                     </details>
-                    <Space wrap>
-                        <Button onClick={() => setCurrentStep(4)}>{copy('confirm.keepEditing')}</Button>
+                    <Space wrap className="setup-actions">
+                        <Button disabled={publishing || !!launchPending} onClick={() => setCurrentStep(4)}>{copy('confirm.keepEditing')}</Button>
                         <Button
                             type="primary"
                             icon={<PlayCircleOutlined />}
@@ -2010,14 +2069,11 @@ export default function SetupPage() {
         </Card>
     );
 
-    const stepItems = [
-        { title: copy('steps.model'), icon: <ApiOutlined /> },
-        { title: copy('steps.choose'), icon: <PlayCircleOutlined /> },
-        { title: copy('steps.params'), icon: <ExperimentOutlined /> },
-        { title: copy('steps.generate'), icon: <RobotOutlined /> },
-        { title: copy('steps.edit'), icon: <EditOutlined /> },
-        { title: copy('steps.launch'), icon: <PlayCircleOutlined /> },
-    ];
+    const stepItems = ['model', 'choose', 'params', 'generate', 'edit', 'launch'].map((step, index) => ({
+        title: copy('steps.' + step),
+        disabled: !!launchPending || !!startingBuiltin || generating || publishing || (index >= 4 && !draft),
+    }));
+    const shortPath = desktop && currentStep < 2;
 
     const content = [
         renderModelStep,
@@ -2032,15 +2088,18 @@ export default function SetupPage() {
         <div className="setup-page">
             {messageContextHolder}
             {currentStep !== 2 && <Form form={basicsForm} component={false} />}
-            <div className="setup-shell">
-                <div className="setup-header">
-                    <Title level={1} aria-label={copy('header.title')}>{screens.md === false ? 'GOD' : copy('header.title')}</Title>
+            <header className="setup-header">
+                <div className="setup-header-inner">
+                    <Title level={1} aria-label={copy('header.title')}>
+                        {logo && <img src={logo} width="32" height="36" alt="" />}
+                        {screens.md === false ? 'GOD' : copy('header.title')}
+                    </Title>
                     <Space wrap size={6}>
                         <LanguageToggle showLabel={screens.md !== false} />
                         <Button icon={<CompassOutlined />} onClick={() => navigate('/map-studio')}>
                             {copy('header.mapStudio')}
                         </Button>
-                        {status?.current_experiment?.hypothesis_id && (
+                        {!status?.setup_mode && status?.current_experiment?.hypothesis_id && (
                             <Button onClick={() => navigate(`/pixel-replay/${status.current_experiment?.hypothesis_id}/${status.current_experiment?.experiment_id || '1'}?workspace_path=${encodeURIComponent(status.current_experiment?.workspace_path || status.workspace_path)}`)}>
                                 {copy('header.openCurrent')}
                             </Button>
@@ -2055,25 +2114,36 @@ export default function SetupPage() {
                         />
                     </Space>
                 </div>
-                <Card className="setup-step-card" variant="borderless">
+            </header>
+            <main className="setup-shell">
+                <nav hidden={!!launchPending} className={shortPath ? 'setup-steps setup-steps-short' : 'setup-steps'} aria-label={copy('steps.nav')}>
                     {screens.md === false ? (
                         <Select
                             aria-label={copy('steps.nav')}
                             value={currentStep}
                             style={{ width: '100%' }}
                             onChange={next => void goToStep(next)}
-                            options={stepItems.map(({ title }, value) => ({
-                                value, label: [value + 1, '/', stepItems.length, title].join(' '),
+                            options={stepItems.map(({ title, disabled }, value) => ({
+                                value, disabled, label: [value + 1, '/', stepItems.length, title].join(' '),
                             }))}
                         />
                     ) : (
-                        <Steps current={currentStep} items={stepItems} onChange={next => void goToStep(next)} />
+                        <Steps
+                            size="small"
+                            current={currentStep}
+                            items={shortPath ? stepItems.slice(0, 2) : stepItems}
+                            onChange={next => void goToStep(next)}
+                        />
                     )}
-                </Card>
+                </nav>
                 {launchPending && (
                     <LaunchNotice
                         key={launchPending.startedAt}
                         pending={launchPending}
+                        restored={launchPending === restoredPendingLaunch}
+                        name={launching ? defaultExperimentLabel(launching)
+                            : current?.hypothesis_id === launchPending.hypothesis_id ? currentName : undefined}
+                        preview={desktop && launching ? artwork(launching.image) : undefined}
                         onReady={openLiveSession}
                         onDismiss={(returnToModel) => {
                             abandonPendingLaunch();
@@ -2084,8 +2154,11 @@ export default function SetupPage() {
                         }}
                     />
                 )}
-                {content}
-            </div>
+                <div hidden={!!launchPending} className={desktop && currentStep === 0 ? 'setup-entry' : undefined}>
+                    {content}
+                    {desktop && currentStep === 0 && examples}
+                </div>
+            </main>
             {draft && agentInitialValues && (
                 <React.Suspense fallback={<Spin fullscreen />}>
                     <AgentEditorModal
@@ -2105,7 +2178,7 @@ export default function SetupPage() {
                     />
                 </React.Suspense>
             )}
-            {renderBuiltInExperimentModal()}
+            {!desktop && renderBuiltInExperimentModal()}
             <PackageImportModal
                 open={Boolean(packageImportOpen)}
                 expectedType={packageImportOpen || undefined}

@@ -1,59 +1,194 @@
 .setup-page {
+    --god-ink: #192f32;
+    --god-line: #d9e2df;
+    --god-accent-strong: #126675;
     min-height: 100dvh;
-    background: #f4f7f6;
     color: var(--god-ink);
-}
-
-.setup-shell {
-    width: min(1080px, calc(100% - 40px));
-    margin: 0 auto;
-    padding: 24px 0 48px;
+    background: #f4f6f4;
+    caret-color: var(--god-accent-strong);
 }
 
 .setup-header {
+    border-bottom: 1px solid var(--god-line);
+    background: #fff;
+}
+
+.setup-shell,
+.setup-header-inner {
+    width: min(1120px, calc(100% - 64px));
+    margin-inline: auto;
+}
+
+.setup-shell {
+    padding-bottom: 40px;
+}
+
+.setup-header-inner {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: 10px;
+    padding-block: 14px;
 }
 
 .setup-header h1.ant-typography {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     margin: 0;
     color: var(--god-ink);
-    font-size: 24px;
-    line-height: 1.25;
+    font-size: 1.25rem;
+    letter-spacing: -0.02em;
 }
 
-.setup-step-card.ant-card {
-    background: transparent;
+.setup-header .ant-btn,
+.setup-actions .ant-btn,
+.setup-picker .ant-btn {
     box-shadow: none;
 }
 
-.setup-step-card .ant-card-body {
+.setup-header .ant-btn:not(:hover, :focus-visible) {
+    background: transparent;
+    border-color: transparent;
+}
+
+.setup-steps {
     padding: 24px 0;
+}
+
+.setup-steps-short {
+    width: min(320px, 100%);
+}
+
+.setup-steps .ant-steps .ant-steps-item-wait .ant-steps-item-title {
+    color: var(--god-ink-soft);
 }
 
 .setup-card.ant-card {
     border: 1px solid var(--god-line);
-    border-radius: 12px;
+    border-radius: 14px;
     color: var(--god-ink);
     background: white;
+    box-shadow: none;
 }
 
 .setup-card .ant-card-head {
     min-height: 56px;
-    border-bottom: 1px solid var(--god-line);
+    border-bottom: 0;
+    padding: 22px 28px 0;
 }
 
 .setup-card .ant-card-head-title {
-    font-weight: 700;
-    font-size: 18px;
+    font-size: 1.5rem;
+    line-height: 1.35;
+    letter-spacing: -0.02em;
     white-space: normal;
 }
 
+.setup-card .ant-card-body {
+    padding: 20px 28px 26px;
+}
+
+.setup-card .ant-form-item {
+    margin-bottom: 16px;
+}
+
+.setup-card :is(.ant-select-selector, .ant-input-affix-wrapper, .ant-input, .ant-input-number) {
+    background-color: #fff;
+}
+
+.setup-card .ant-form-item-label,
+.setup-card .ant-form-vertical .ant-form-item-label {
+    padding-bottom: 5px;
+}
+
+.setup-model-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.setup-model-title .ant-btn {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 40px;
+    box-shadow: none;
+}
+
+.setup-model-title .ant-btn > span:last-child {
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.setup-actions {
+    display: flex;
+    width: 100%;
+    justify-content: flex-end;
+    border-top: 1px solid var(--god-line);
+    padding-top: 18px;
+}
+
+.setup-actions .ant-btn {
+    min-height: 40px;
+}
+
+.setup-shell > [hidden] {
+    display: none;
+}
+
 .setup-launch {
-    margin-bottom: 18px;
+    display: flex;
+    margin-top: clamp(24px, 8vh, 80px);
+    overflow: hidden;
+    border: 1px solid var(--god-line);
+    border-radius: 14px;
+    background: white;
+}
+
+.setup-launch > img {
+    width: 40%;
+    object-fit: cover;
+}
+
+.setup-launch-body {
+    flex: 1;
+    min-width: 0;
+    padding: clamp(18px, 4vw, 48px);
+    overflow-wrap: anywhere;
+}
+
+.setup-launch-body h2 {
+    margin: 0 0 24px;
+    font-size: 1.5rem;
+}
+
+.setup-launch-state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 32px;
+    color: var(--god-ink-soft);
+    font-variant-numeric: tabular-nums;
+}
+
+.setup-launch-state strong {
+    font-size: 1.0625rem;
+    color: var(--god-ink);
+}
+
+.setup-launch-body p {
+    margin: 12px 0 24px;
+}
+
+.setup-launch-body .ant-btn {
+    height: auto;
+    min-height: 38px;
+    white-space: normal;
 }
 
 .setup-page .ant-form-item-label > label {
@@ -113,6 +248,10 @@
 .setup-cost {
     color: var(--god-ink-soft);
     margin-bottom: 12px;
+}
+
+.setup-timing > .ant-row {
+    margin-block: 10px;
 }
 
 .setup-map-info,
@@ -300,14 +439,136 @@
     margin: 0;
 }
 
+@media (min-width: 992px) {
+    .setup-entry {
+        display: grid;
+        grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+        align-items: start;
+        gap: 0;
+        border-radius: 14px;
+        overflow-wrap: anywhere;
+        background: #e7efeb;
+    }
+
+    .setup-entry .setup-model {
+        width: 100%;
+        border: 0;
+        border-radius: 14px 0 0 14px;
+        align-self: stretch;
+    }
+
+    .setup-entry .ant-card-head {
+        padding: 28px 32px 0;
+    }
+
+    .setup-entry .ant-card-body {
+        padding: 22px 32px 28px;
+    }
+
+    .setup-entry .ant-select-single,
+    .setup-entry .ant-input-affix-wrapper,
+    .setup-entry input.ant-input:not(.ant-input-borderless) {
+        min-height: 38px;
+    }
+
+    .setup-entry .ant-input-affix-wrapper input.ant-input {
+        min-height: auto;
+    }
+
+    .setup-entry .setup-examples {
+        display: grid;
+        min-width: 0;
+        margin: 0;
+        padding: 32px;
+        font-size: 1rem;
+        line-height: 1.5;
+    }
+
+    .setup-entry .setup-examples strong {
+        font-size: 1.125rem;
+        margin-bottom: 16px;
+    }
+
+    .setup-entry .setup-examples img,
+    .setup-picker .setup-built-in-item img {
+        display: block;
+        width: 100%;
+        border-radius: 10px;
+        object-fit: cover;
+        aspect-ratio: 2 / 1;
+    }
+
+    .setup-entry .setup-examples img {
+        margin-bottom: 8px;
+        aspect-ratio: 1.65;
+    }
+
+    .setup-entry .setup-examples a {
+        border-bottom: 1px solid #cbd9d4;
+        padding-bottom: 4px;
+        font-weight: 600;
+    }
+
+    .setup-examples a > span {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 42px;
+    }
+
+    .setup-offline {
+        margin-top: 6px;
+    }
+
+    .setup-offline > div {
+        font-size: 0.875rem;
+        margin-block: 6px;
+    }
+
+    .setup-picker .ant-card-body {
+        padding-top: 8px;
+    }
+
+    .setup-picker .setup-built-in-list {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px;
+        margin-block: 18px 24px;
+    }
+
+    .setup-picker .setup-built-in-item {
+        border: none;
+        padding: 0;
+    }
+
+    .setup-picker .setup-built-in-item img {
+        margin-bottom: 16px;
+        aspect-ratio: 2.6;
+    }
+
+    .setup-picker .setup-choice-grid {
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
+        margin: 0;
+        gap: 18px;
+        padding-top: 12px;
+        border-top: 1px solid var(--god-line);
+    }
+
+    .setup-picker .setup-choice-grid .setup-choice.ant-btn,
+    .setup-picker .setup-choice.ant-btn + .setup-choice.ant-btn {
+        min-height: 48px;
+        padding: 8px;
+        border-radius: 8px;
+        box-shadow: none;
+        flex-wrap: wrap;
+        font-size: 0.9375rem;
+    }
+}
+
 @media (max-width: 920px) {
     .setup-preview {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
-    }
-
-    .setup-preview > :nth-child(5) {
-        grid-column: 1 / -1;
     }
 
     .setup-confirm-grid {
@@ -316,26 +577,34 @@
 }
 
 @media (max-width: 767px) {
+    .setup-header-inner,
     .setup-shell {
         width: calc(100% - 24px);
-        padding-top: 14px;
     }
 
     .setup-header h1.ant-typography {
-        font-size: 22px;
+        font-size: 1.25rem;
+    }
+
+    .setup-header h1 img {
+        display: none;
     }
 
     .setup-header .ant-btn {
         padding-inline: 10px;
     }
 
-    .setup-step-card .ant-card-body {
+    .setup-steps {
         padding: 14px 0;
     }
 
     .setup-card .ant-card-head {
-        padding: 0 16px;
+        padding: 12px 16px;
         min-height: 48px;
+    }
+
+    .setup-card .ant-card-head-title {
+        font-size: 1.125rem;
     }
 
     .setup-card .ant-card-body {

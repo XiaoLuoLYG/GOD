@@ -96,7 +96,7 @@ test('First visit and returning users can tell what Setup will save and run', as
   t.after(() => server.close())
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
   t.after(() => browser.close())
-  const open = async (t, { configured = true, mobile = false, setup = true, savedContext, extraAgents = [] } = {}) => {
+  const open = async (t, { configured = true, mobile = false, setup = true, current, savedContext, extraAgents = [] } = {}) => {
     const page = await browser.newPage({
       locale: 'en-US', viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
     })
@@ -104,7 +104,7 @@ test('First visit and returning users can tell what Setup will save and run', as
     page.setDefaultTimeout(5000)
     const posts = []
     const status = {
-      setup_mode: setup, can_resume_current: configured, launcher_platform: 'windows',
+      setup_mode: setup, can_resume_current: configured, current_experiment: current, launcher_platform: 'windows',
       model_config: {
         GOD_AGENT_BACKEND: { value: 'openai_compat' },
         GOD_LLM_MODEL: { value: 'demo-model', configured: true },
@@ -144,6 +144,19 @@ test('First visit and returning users can tell what Setup will save and run', as
     return { page, posts, button: name => page.getByRole('button', { name }) }
   }
 
+  await t.test('returning to a named experiment starts it without rewriting model settings', async t => {
+    const current = { hypothesis_id: 'reading', label: 'Campus Reading', experiment_id: '1' }
+    const { page, posts, button } = await open(t, { current })
+    const resume = button('Resume · Campus Reading')
+    assert.equal(await button('Open Current Experiment').count(), 0)
+    const box = await resume.boundingBox()
+    assert(box && box.y + box.height <= 250)
+    const request = page.waitForRequest('**/setup/start-request')
+    await resume.click()
+    await request
+    assert.deepEqual(posts, [['start-request', {}]])
+  })
+
   await t.test('a rejected replacement key cannot silently replace a saved key', async t => {
     const { page, posts, button } = await open(t)
     const key = page.locator('#GOD_LLM_API_KEY')
@@ -166,7 +179,7 @@ test('First visit and returning users can tell what Setup will save and run', as
     await button('Test Connection').click()
     await page.getByText(/returned a test reply/).waitFor()
     await save.click()
-    await button('Browse Built-Ins').waitFor()
+    await button(/Start Now.*22 residents/).waitFor()
     assert.deepEqual(posts.map(([path]) => path), ['test-connection', 'test-connection', 'test-connection', 'model-config'])
     assert.equal(posts.at(-1)[1].GOD_LLM_API_KEY, 'corrected')
     await page.getByText('Model', { exact: true }).first().click()
@@ -176,10 +189,9 @@ test('First visit and returning users can tell what Setup will save and run', as
   await t.test('one click uses the displayed roster and only a custom run asks for a count', async t => {
     const { page, posts, button } = await open(t)
     await button('Use Saved Settings').click()
-    await button('Browse Built-Ins').click()
-    const dialog = page.getByRole('dialog')
-    await dialog.waitFor()
-    assert.equal(await dialog.getByRole('spinbutton').count(), 0)
+    await button(/Start Now.*22 residents/).waitFor()
+    assert.equal(await page.getByRole('dialog').count(), 0)
+    assert.equal(await page.getByRole('spinbutton').count(), 0)
     assert.equal(await button(/Start Now/).count(), 1)
     assert.deepEqual(posts, [])
     await button(/Start Now.*22 residents/).click()
@@ -190,6 +202,53 @@ test('First visit and returning users can tell what Setup will save and run', as
     await page.locator('#agent_count').fill('1')
     assert.equal(await page.locator('#agent_count').inputValue(), '1')
     assert.equal(posts.length, 1)
+  })
+
+  await t.test('an explicit output language survives a UI language switch and a reload', async t => {
+    const { page, button, posts } = await open(t)
+    const customize = async () => {
+      await button('Use Saved Settings').click()
+      await button('Customize a New Experiment').first().click()
+    }
+    await customize()
+    const select = page.locator('.ant-select').filter({ has: page.locator('#language') })
+    await select.locator('.ant-select-selector').click()
+    await page.locator('.ant-select-item-option:visible').filter({ hasText: 'Chinese' }).click()
+    await button('Switch to Chinese').click()
+    await button('切换到英文').click()
+    await button('Switch to Chinese').waitFor()
+    const output = select.locator('.ant-select-selection-item')
+    assert.equal(await output.innerText(), 'Chinese')
+    await page.reload()
+    await customize()
+    assert.equal(await output.innerText(), 'Chinese')
+    assert.equal(await page.locator('#title').inputValue(), '校园来访')
+    assert.deepEqual(posts, [])
+  })
+
+  await t.test('changing language and reopening setup keeps the custom experiment text and resident count', async t => {
+    const { page, button, posts } = await open(t)
+    const customize = async () => {
+      await button('Use Saved Settings').click()
+      await button('Customize a New Experiment').first().click()
+    }
+    await customize()
+    const title = page.locator('#title')
+    const background = page.locator('#background')
+    assert.match(await background.inputValue(), /campus/i)
+    await title.fill('一起读书')
+    await background.fill('今天在图书馆见。')
+    await page.locator('#agent_count').fill('2')
+    await button('Switch to Chinese').click()
+    await button('切换到英文').waitFor()
+    const read = async () => Promise.all([title, background, page.locator('#agent_count')].map(input => input.inputValue()))
+    assert.deepEqual(await read(), ['一起读书', '今天在图书馆见。', '2'])
+    await button('切换到英文').click()
+    await button('Switch to Chinese').waitFor()
+    await page.reload()
+    await customize()
+    assert.deepEqual(await read(), ['一起读书', '今天在图书馆见。', '2'])
+    assert.deepEqual(posts, [])
   })
 
   await t.test('mobile first visit shows the key and validates locally without a model call', async t => {
@@ -373,9 +432,7 @@ test('First visit and returning users can tell what Setup will save and run', as
   await t.test('a running session explains how to switch without overwriting settings', async t => {
     const { page, posts, button } = await open(t, { setup: false })
     await button('Use Saved Settings').click()
-    await button('Browse Built-Ins').click()
-    const dialog = page.getByRole('dialog')
-    await dialog.getByText('.\\scripts\\god.cmd configure', { exact: true }).waitFor()
+    await page.getByText('.\\scripts\\god.cmd configure', { exact: true }).waitFor()
     assert.equal(await button(/Start Now/).count(), 0)
     assert.deepEqual(posts, [])
   })
@@ -401,21 +458,38 @@ test('Setup keeps the selected runtime when a reload and a failed launch overlap
       page.on('pageerror', error => errors.push(error.message))
       // Hold the initial read and the one from Back until the tested response order is known.
       const reads = [Promise.withResolvers(), Promise.withResolvers()]
+      const handoff = Promise.withResolvers()
+      const liveStatus = Promise.withResolvers()
       let requests = 0
       await page.route('**/api/**', route => {
         const path = new URL(route.request().url()).pathname
         if (path.endsWith('/setup/status')) return reads[requests++].resolve(route)
-        if (path.endsWith('/setup/start-request')) return route.fulfill({ json: { phase: 'setupFailed' } })
+        if (path.endsWith('/setup/start-request')) return handoff.resolve(route)
+        if (path.endsWith('/live-experiments/town/1/status')) return liveStatus.resolve(route)
         if (path.endsWith('/setup/model-config')) return route.fulfill({ status: 409, json: { detail: 'End of test' } })
         return route.fulfill({ json: {} })
       })
       await page.addInitScript(() => {
         sessionStorage.setItem('god.setup.pendingLaunch', JSON.stringify({
           request_id: 'retry', hypothesis_id: 'town', experiment_id: '1', workspace_path: 'sample',
+          startedAt: Date.now() - 65000,
         }))
       })
       await page.goto(server.resolvedUrls.local[0] + '?lang=en')
       await page.waitForURL('**/setup?lang=en')
+      const progress = await handoff.promise
+      const notice = page.locator('.setup-launch-state')
+      assert.match(await notice.innerText(), /Reconnecting to the local services/)
+      const elapsed = await notice.getByText(/s elapsed/).innerText()
+      assert.ok(Number.parseInt(elapsed, 10) >= 65, elapsed)
+      if (olderFirst) {
+        await progress.fulfill({ json: { phase: 'starting' } })
+        const live = await liveStatus.promise
+        assert.match(await notice.innerText(), /Reconnecting to the local services/)
+        await live.fulfill({ json: { status: 'failed', step_count: 0 } })
+      } else {
+        await progress.fulfill({ json: { phase: 'setupFailed' } })
+      }
       await page.getByRole('button', { name: 'Back to model settings' }).click()
       const tryLink = page.getByRole('link', { name: /book club notice/ })
       assert.equal(await tryLink.getAttribute('href'), 'https://xiaoluolyg.github.io/GOD/replays/kev/?lang=en')
