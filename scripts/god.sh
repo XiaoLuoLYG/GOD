@@ -543,7 +543,7 @@ has_pending_start_request() {
 
 has_ready_start_config() {
   load_env
-  [[ -n "${GOD_LLM_API_KEY:-}" ]] || return 1
+  [[ -n "${GOD_LLM_API_KEY:-}" && "${GOD_LLM_MODEL:-}" =~ [^[:space:]] ]] || return 1
   has_current_experiment_config
 }
 
