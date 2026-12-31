@@ -374,6 +374,43 @@ def test_setup_status_loads_enabled_curated_experiments(monkeypatch, tmp_path):
     assert status["default_experiment"]["key"] == "god_town"
 
 
+def test_setup_status_reads_each_builtin_roster_independently(monkeypatch, tmp_path):
+    _configure_tmp_god(monkeypatch, tmp_path)
+    workspace = tmp_path / "quick_experiments"
+    for name, content in [
+        ("god_town", "{"),
+        ("pku_trump_visit", json.dumps({"agents": [{"agent_id": n} for n in range(22)]})),
+    ]:
+        folder = workspace / f"hypothesis_{name}" / "experiment_1" / "init"
+        folder.mkdir(parents=True)
+        (folder / "init_config.json").write_text(content, encoding="utf-8")
+
+    status = anyio.run(god_setup.setup_status)
+    by_key = {item["key"]: item for item in status["default_experiments"]}
+    assert by_key["god_town"]["agent_count"] is None
+    assert by_key["pku_trump_visit"]["agent_count"] == 22
+    assert status["launcher_platform"] in {"windows", "posix"}
+    (folder / "init_config.json").write_text('{"agents": []}', encoding="utf-8")
+    refreshed = anyio.run(god_setup.setup_status)
+    campus = next(item for item in refreshed["default_experiments"] if item["key"] == "pku_trump_visit")
+    assert campus["agent_count"] == 0
+
+
+def test_builtin_start_checks_displayed_count_before_switching(monkeypatch, tmp_path):
+    _configure_tmp_god(monkeypatch, tmp_path)
+    folder = tmp_path / "quick_experiments" / "hypothesis_god_town" / "experiment_1" / "init"
+    folder.mkdir(parents=True)
+    (folder / "init_config.json").write_text('{"agents": [{}, {}]}', encoding="utf-8")
+    with pytest.raises(HTTPException) as error:
+        anyio.run(god_setup.start_default_experiment, StartDefaultRequest(expected_agent_count=1))
+    assert error.value.status_code == 409
+    assert not (tmp_path / ".god" / "current_experiment.json").exists()
+    assert not (tmp_path / ".god" / "run" / "start-request.json").exists()
+
+    result = anyio.run(god_setup.start_default_experiment, StartDefaultRequest(expected_agent_count=2))
+    assert result["experiment_key"] == "god_town"
+
+
 def test_setup_status_marks_default_experiment_replay_db_existence(monkeypatch, tmp_path):
     _configure_tmp_god(monkeypatch, tmp_path)
     workspace = tmp_path / "quick_experiments"

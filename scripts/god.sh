@@ -543,7 +543,7 @@ has_pending_start_request() {
 
 has_ready_start_config() {
   load_env
-  [[ -n "${GOD_LLM_API_KEY:-}" ]] || return 1
+  [[ -n "${GOD_LLM_API_KEY:-}" && "${GOD_LLM_MODEL:-}" =~ [^[:space:]] ]] || return 1
   has_current_experiment_config
 }
 
@@ -1028,15 +1028,24 @@ PY
   log "Received start request: $GOD_EXPERIMENT / experiment_$GOD_EXPERIMENT_RUN"
 }
 
+setup_services_match() {
+  [[ -n "$1" && "$1" == "$(cat "$FRONTEND_PID_FILE" "$BACKEND_PID_FILE" 2>/dev/null)" ]]
+}
+
 wait_for_start_request() {
   log "Waiting for setup wizard to save and request startup"
-  local next_notice=$((SECONDS + 30)) setup_pids
+  local next_notice=$((SECONDS + 30)) setup_pids setup_failed
   setup_pids="$(cat "$FRONTEND_PID_FILE" "$BACKEND_PID_FILE" 2>/dev/null)" || setup_pids=""
-  while [[ -n "$setup_pids" && "$setup_pids" == "$(cat "$FRONTEND_PID_FILE" "$BACKEND_PID_FILE" 2>/dev/null)" ]]; do
+  while setup_services_match "$setup_pids"; do
     if [[ -f "$START_REQUEST_FILE" ]]; then
       consume_start_request
-      # Keep the wizard reachable until optional downloads finish, including retries.
-      if [[ "${GOD_SKIP_SETUP:-0}" != "1" && "$(experiment_requires_runtime)" == "1" ]] && ! setup_runtime_deps; then
+      setup_failed=0
+      if [[ "${GOD_SKIP_SETUP:-0}" != "1" && "$(experiment_requires_runtime)" == "1" ]]; then
+        setup_runtime_deps || setup_failed=1
+      fi
+      # A slow install can outlive stop or a new wizard. Leave its request and services alone.
+      setup_services_match "$setup_pids" || break
+      if (( setup_failed )); then
         mv -f "$START_REQUEST_FILE.consumed" "$START_REQUEST_FILE.failed"
         log "Runtime setup failed. Retry or choose another backend in the setup wizard."
         continue

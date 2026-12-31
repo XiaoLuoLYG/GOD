@@ -83,6 +83,85 @@ def check_optional_runtime(root: Path, fixture: Path) -> None:
     subprocess.run([*command, "setup"], env=env, cwd=fixture, check=True, timeout=90)
     assert Path(marker.read_text(encoding="utf8")).resolve() == (fixture / ".custom").resolve()
     assert (runtime / ".custom").exists(), "explicit Jiuwen setup did not install its runtime"
+    check_setup_handoff(fixture, env)
+
+
+def check_setup_handoff(fixture: Path, env: dict) -> None:
+    # Simulate a stop or a replacement wizard while the optional installer has control.
+    state = fixture / ".god"
+    request = state / "run/start-request.json"
+    consumed = request.with_suffix(".json.consumed")
+    failed = request.with_suffix(".json.failed")
+    frontend = state / "pids/frontend.pid"
+    backend = state / "pids/backend.pid"
+    installer = fixture / "scripts/god_runtime.py"
+    original = installer.read_bytes()
+    wait = (["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             r". .\scripts\god.ps1 help *> $null; Wait-ForStartRequest"] if os.name == "nt" else
+            ["bash", "-c", "source ./scripts/god.sh help >/dev/null; wait_for_start_request"])
+    try:
+        installer.write_text("""\
+import os
+from pathlib import Path
+state = Path(__file__).resolve().parents[1] / ".god"
+scenario = os.environ["HANDOFF_CASE"]
+if scenario == "stop":
+    (state / "pids/frontend.pid").unlink()
+elif scenario.startswith("replace"):
+    (state / "pids/backend.pid").write_text("303")
+    (state / "run/start-request.json.consumed").write_text("newer request")
+    if scenario == "replace-fail":
+        raise SystemExit(1)
+elif scenario == "retry" and not (state / "run/start-request.json.failed").exists():
+    (state / "run/start-request.json").write_text('{"hypothesis_id":"god_town"}')
+    raise SystemExit(1)
+""", encoding="utf-8")
+        for case in ("success", "retry", "stop", "replace", "replace-fail"):
+            frontend.write_text("101")
+            backend.write_text("202")
+            failed.unlink(missing_ok=True)
+            request.write_text('{"hypothesis_id":"god_town"}')
+            result = subprocess.run(wait, cwd=fixture, env=dict(env, HANDOFF_CASE=case),
+                                    capture_output=True, text=True, timeout=30)
+            assert not request.exists(), (case, result.stderr)
+            if case in ("success", "retry"):
+                assert result.returncode == 0, (case, result.stderr)
+            else:
+                assert result.returncode != 0, f"{case}: stale wizard continued startup"
+                assert "Setup services stopped or restarted" in result.stderr, result.stderr
+            assert failed.exists() == (case == "retry"), case
+            if case.startswith("replace"):
+                assert consumed.read_text() == "newer request"
+            print("setup handoff:", case, "ok")
+    finally:
+        installer.write_bytes(original)
+        for path in (frontend, backend, request, consumed, failed):
+            path.unlink(missing_ok=True)
+
+
+def check_start_models(fixture: Path, env: dict) -> None:
+    # Read the startup decision without opening a browser or contacting a model provider.
+    clean = {k: v for k, v in env.items() if not k.startswith(("GOD_LLM_", "JIUWENCLAW_", "AGENTSOCIETY_"))}
+    path = fixture / "model.env"
+    clean["GOD_ENV_FILE"] = str(path)
+    if os.name == "nt":
+        command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                   r". .\scripts\god.ps1 help *> $null; if (Test-ReadyStartConfig) { "
+                   r'Write-Host "$($env:AGENTSOCIETY_LLM_MODEL):$($env:AGENTSOCIETY_NANO_LLM_MODEL)" } '
+                   "else { Write-Host 'setup' }"]
+    else:
+        command = ["bash", "-c", 'source ./scripts/god.sh help >/dev/null; if has_ready_start_config; then '
+                   'echo "$AGENTSOCIETY_LLM_MODEL:$AGENTSOCIETY_NANO_LLM_MODEL"; else echo setup; fi']
+    for model, small, expected in (
+        ("", "", "setup"),
+        ("served-v1", "", "served-v1:served-v1"),
+        ("served-v1", "my-small", "served-v1:my-small"),
+    ):
+        path.write_text(f"GOD_LLM_API_KEY=fixture\nGOD_LLM_MODEL={model}\nGOD_LLM_NANO_MODEL={small}\n")
+        saved = path.read_bytes()
+        result = subprocess.check_output(command, cwd=fixture, env=clean, text=True, timeout=15)
+        assert result.strip().splitlines()[-1] == expected, result
+        assert path.read_bytes() == saved
 
 
 def main() -> None:
@@ -143,11 +222,12 @@ def main() -> None:
                 )
 
             first_env = fixture / "first.env"
-            (fixture / ".env.example").write_text("GOD_BACKEND_PORT=8001\nGOD_FRONTEND_PORT=5174\n")
+            (fixture / ".env.example").write_text("GOD_BACKEND_PORT=8001\nGOD_FRONTEND_PORT=5174\nGOD_LLM_MODEL=\n")
             subprocess.run([*command, "setup"], cwd=fixture, check=True, capture_output=True, timeout=30,
                            env=dict(env, **ports, GOD_ENV_FILE=str(first_env)))
             saved = first_env.read_text(encoding="utf-8-sig").splitlines()
             assert all(f"{key}={ports[key]}" in saved for key in ("GOD_BACKEND_PORT", "GOD_FRONTEND_PORT"))
+            assert "GOD_LLM_MODEL=" in saved, "first setup silently chose a model"
 
             stopped = run("stop")
             assert stopped.returncode == 0, stopped.stderr
@@ -339,6 +419,7 @@ function Stop-RuntimeInstance {
             (fixture / ".god" / "current_experiment.json").write_text(json.dumps({
                 "hypothesis_id": "fixture", "experiment_id": "1", "workspace_path": str(workspace),
             }), encoding="utf-8")
+            check_start_models(fixture, env)
             previous_port = int(ports["GOD_BACKEND_PORT"])
             ports["GOD_BACKEND_PORT"] = ports["RUNTIME_WEB_PORT"]
             ports["GOD_FRONTEND_PORT"] = ports["RUNTIME_UI_PORT"]

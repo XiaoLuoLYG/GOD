@@ -347,13 +347,12 @@ function Export-InternalEnv {
   $godEmbeddingModel = Get-EnvValue "GOD_EMBEDDING_MODEL" (Get-EnvValue "AGENTSOCIETY_EMBEDDING_MODEL" (Get-EnvValue "JIUWENCLAW_EMBED_MODEL" ""))
 
   if ([string]::IsNullOrEmpty($godLlmBase)) { $godLlmBase = "https://api.openai.com/v1" }
-  if ([string]::IsNullOrEmpty($godLlmModel)) { $godLlmModel = "gpt-5.4" }
   $nanoModel = Get-EnvValue "GOD_LLM_NANO_MODEL" ""
   if ([string]::IsNullOrEmpty($nanoModel)) {
     if ($godLlmModel -eq "gpt-5.4") {
       $nanoModel = "gpt-5.4-nano"
     } else {
-      $nanoModel = ($godLlmModel -replace '\.[^.]*$', '') + ".*-nano"
+      $nanoModel = $godLlmModel
     }
   }
   if ([string]::IsNullOrEmpty($godEmbeddingKey)) { $godEmbeddingKey = $godLlmKey }
@@ -475,7 +474,6 @@ function Ensure-EnvFile {
 
   if ((Get-EnvValue "GOD_SETUP_MODE" "0") -eq "1") {
     Set-EnvValue "GOD_LLM_API_BASE" (Get-EnvValue "GOD_LLM_API_BASE" "https://api.openai.com/v1")
-    Set-EnvValue "GOD_LLM_MODEL" (Get-EnvValue "GOD_LLM_MODEL" "gpt-5.4")
     Set-EnvValue "GOD_EMBEDDING_MODEL" (Get-EnvValue "GOD_EMBEDDING_MODEL" "text-embedding-3-large")
     Load-Env
     return
@@ -501,17 +499,21 @@ function Ensure-EnvFile {
 
   if ($envWasCreated -and [Environment]::UserInteractive) {
     $defaultApiBase = Get-EnvValue "GOD_LLM_API_BASE" "https://api.openai.com/v1"
-    $defaultModel = Get-EnvValue "GOD_LLM_MODEL" "gpt-5.4"
     $apiBaseInput = Read-Host "[GOD] LLM API base URL [$defaultApiBase]"
-    $modelInput = Read-Host "[GOD] LLM model [$defaultModel]"
     if ([string]::IsNullOrEmpty($apiBaseInput)) { $apiBaseInput = $defaultApiBase }
-    if ([string]::IsNullOrEmpty($modelInput)) { $modelInput = $defaultModel }
     Set-EnvValue "GOD_LLM_API_BASE" $apiBaseInput
-    Set-EnvValue "GOD_LLM_MODEL" $modelInput
+  }
+
+  if ([string]::IsNullOrWhiteSpace((Get-EnvValue "GOD_LLM_MODEL"))) {
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+      Stop-God "GOD_LLM_MODEL is empty. Run .\scripts\god.cmd configure to choose a model."
+    }
+    $modelInput = Read-Host "[GOD] LLM model ID"
+    if ([string]::IsNullOrWhiteSpace($modelInput)) { Stop-God "LLM model is empty" }
+    Set-EnvValue "GOD_LLM_MODEL" $modelInput.Trim()
   }
 
   Set-EnvValue "GOD_LLM_API_BASE" (Get-EnvValue "GOD_LLM_API_BASE" "https://api.openai.com/v1")
-  Set-EnvValue "GOD_LLM_MODEL" (Get-EnvValue "GOD_LLM_MODEL" "gpt-5.4")
   Set-EnvValue "GOD_EMBEDDING_MODEL" (Get-EnvValue "GOD_EMBEDDING_MODEL" "text-embedding-3-large")
   Load-Env
 }
@@ -701,7 +703,8 @@ function Test-PendingStartRequest {
 
 function Test-ReadyStartConfig {
   Load-Env
-  return (-not [string]::IsNullOrEmpty((Get-EnvValue "GOD_LLM_API_KEY" ""))) -and (Test-CurrentExperimentConfig)
+  return (-not [string]::IsNullOrEmpty((Get-EnvValue "GOD_LLM_API_KEY"))) -and
+    (-not [string]::IsNullOrWhiteSpace((Get-EnvValue "GOD_LLM_MODEL"))) -and (Test-CurrentExperimentConfig)
 }
 
 function Require-CurrentExperimentConfig {
@@ -1260,8 +1263,8 @@ function Start-Backend {
     "`$env:GOD_ENV_FILE = $(Quote-PSLiteral $script:EnvFile)",
     "`$env:LIVE_WORKSPACE_PATH = $(Quote-PSLiteral $script:LiveWorkspacePath)",
     "`$env:AGENTSOCIETY_LLM_API_BASE = $(Quote-PSLiteral (Get-EnvValue 'AGENTSOCIETY_LLM_API_BASE' 'https://api.openai.com/v1'))",
-    "`$env:AGENTSOCIETY_LLM_MODEL = $(Quote-PSLiteral (Get-EnvValue 'AGENTSOCIETY_LLM_MODEL' 'gpt-5.4'))",
-    "`$env:AGENTSOCIETY_NANO_LLM_MODEL = $(Quote-PSLiteral (Get-EnvValue 'AGENTSOCIETY_NANO_LLM_MODEL' 'gpt-5.4-nano'))",
+    "`$env:AGENTSOCIETY_LLM_MODEL = $(Quote-PSLiteral (Get-EnvValue 'AGENTSOCIETY_LLM_MODEL'))",
+    "`$env:AGENTSOCIETY_NANO_LLM_MODEL = $(Quote-PSLiteral (Get-EnvValue 'AGENTSOCIETY_NANO_LLM_MODEL'))",
     "`$env:AGENTSOCIETY_EMBEDDING_API_BASE = $(Quote-PSLiteral (Get-EnvValue 'AGENTSOCIETY_EMBEDDING_API_BASE' (Get-EnvValue 'AGENTSOCIETY_LLM_API_BASE' 'https://api.openai.com/v1')))",
     "`$env:AGENTSOCIETY_EMBEDDING_MODEL = $(Quote-PSLiteral (Get-EnvValue 'AGENTSOCIETY_EMBEDDING_MODEL' 'text-embedding-3-large'))",
     "`$env:BACKEND_HOST = $(Quote-PSLiteral $script:GodBackendHost)",
@@ -1352,23 +1355,28 @@ function Wait-ForStartRequest {
   $nextNotice = (Get-Date).AddSeconds(30)
   $pidFiles = @($script:FrontendPidFile, $script:BackendPidFile)
   $setupPids = @(Get-Content -LiteralPath $pidFiles -ErrorAction SilentlyContinue)
-  while ($setupPids.Count -eq 2) {
+  function Test-SetupServicesMatch {
     $recordedPids = @(Get-Content -LiteralPath $pidFiles -ErrorAction SilentlyContinue)
-    if (($setupPids -join ",") -ne ($recordedPids -join ",")) {
-      break
-    }
+    return $setupPids.Count -eq 2 -and ($setupPids -join ",") -eq ($recordedPids -join ",")
+  }
+  while (Test-SetupServicesMatch) {
     if (Test-Path $script:StartRequestFile) {
       Receive-StartRequest
-      # Keep Setup running during downloads so it can offer a retry on failure.
+      $setupError = $null
       if ((Get-EnvValue "GOD_SKIP_SETUP" "0") -ne "1" -and (Test-ExperimentRequiresRuntime)) {
         try {
           Install-RuntimeDependencies
         } catch {
-          Move-Item -LiteralPath "$($script:StartRequestFile).consumed" -Destination "$($script:StartRequestFile).failed" -Force
-          Write-GodDiagnostic $_.Exception.Message
-          Write-GodLog "Runtime setup failed. Retry or choose another backend in the setup wizard."
-          continue
+          $setupError = $_.Exception
         }
+      }
+      # A slow install can outlive stop or a new wizard. Leave its request and services alone.
+      if (-not (Test-SetupServicesMatch)) { break }
+      if ($setupError) {
+        Move-Item -LiteralPath "$($script:StartRequestFile).consumed" -Destination "$($script:StartRequestFile).failed" -Force
+        Write-GodDiagnostic $setupError.Message
+        Write-GodLog "Runtime setup failed. Retry or choose another backend in the setup wizard."
+        continue
       }
       return
     }

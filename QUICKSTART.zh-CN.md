@@ -74,9 +74,16 @@ Windows PowerShell：
 
 两个内置实验都可以直接使用默认安装。生成统计报告或训练推荐模型时，参见[按需安装研究工具](docs/developer/zh/installation.rst#按需安装研究工具)。
 
-在向导的 **模型** 页选择居民运行时，填写下表的 GOD 模型配置，再点 **测试连接**。向导会发一条短消息验证模型能回复。选了 Codex 时，向导还会用一个临时 Codex 会话发测试消息。
+在向导的 **模型** 页选择 **居民运行方式**，填写下表的模型配置。想跳过九问下载，可以选 **OpenAI 兼容 API**。点 **测试连接** 会向模型服务发送一条短消息，可能产生费用。选择 Codex 时还会测试一次临时 Codex 会话。若测试失败，请核对密钥、服务地址和模型名后重试。只有明确勾选仍要保存，才能在测试失败后写入配置。
 
-点 **保存并选择实验**，打开 **浏览内置实验**，在 GOD 小镇或北大访问实验旁点 **一键启动**。第一帧完成后会自动打开控制台。可以从 [GitHub 发行包](https://github.com/XiaoLuoLYG/GOD/releases/tag/public-site-packs) 或 [AtomGit 发行包](https://atomgit.com/yigeluo/GOD/releases) 下载实验包，再在同一页点 **导入实验 Zip**。也可以进入草案编辑器创建自己的实验。
+点 **保存并选择实验**，或点 **使用已保存的配置选择实验**。电脑上可以直接选小镇或校园，窄屏上先点 **浏览内置实验**。
+
+- **一键启动** 使用按钮上标出的现有名单人数。第一步会自动运行，人数越多，模型请求可能越多。
+- **自定义新实验** 沿用所选地图，在下一页设置人数。想先试 1 人，可以将 **智能体数量** 改成 1，生成草案，核对后再点 **保存并启动**。这会创建一个新实验。
+
+第一帧完成后会自动打开控制台。下次运行 `start` 会接着上次的进度。重新配置时，可直接点向导顶部带实验名的 **继续实验**。
+
+可以从 [GitHub 发行包](https://github.com/XiaoLuoLYG/GOD/releases/tag/public-site-packs) 或 [AtomGit 发行包](https://atomgit.com/yigeluo/GOD/releases) 下载实验包，再在同一页点 **导入实验 ZIP**。
 
 | 变量 | 示例 |
 | :-- | :-- |
@@ -88,7 +95,7 @@ Windows PowerShell：
 
 生成地图和角色图片需要单独配置 `IMAGE_GEN_API_KEY`。如果之前保存了 OpenAI 的 `gpt-image-1.5`，打开 **地图工作台 → 图片模型配置**，在旧模型旁选择 **改用 gpt-image-2.6-flare**，再点击 **保存配置**。使用自定义服务时可以保留该服务的模型名。
 
-之后如果想切换两个内置实验，或创建另一个实验，运行：
+切换内置实验前，在仓库根目录运行以下命令（Windows 用 `.\scripts\god.cmd configure`）。它会停止当前会话并重新打开向导，请保持终端开启。
 
 ```bash
 ./scripts/god.sh configure
@@ -118,7 +125,7 @@ http://127.0.0.1:5174/pixel-replay/god_town/1
 
 | 向导选项 | 需要准备什么 |
 | --- | --- |
-| **JiuwenSwarm** | 填好模型服务配置即可。首次用到九问时，启动器会自动下载并校验 JiuwenSwarm v0.2.10，装好依赖，重启时直接复用。 |
+| **JiuwenSwarm** | 填好模型服务配置即可。首次使用会下载并校验 JiuwenSwarm v0.2.10，重启时复用安装。九问服务启动时会向模型发一条短请求，可能计费。 |
 | **OpenAI 兼容 API** | 准备服务地址、密钥和模型名。可以连接在线服务，或已在本机运行的兼容服务。 |
 | **Codex** | 需要较新的 Codex CLI 和本机登录。按向导提示在终端运行 `codex login`。GOD 的实验草案和全局摘要仍使用 GOD 模型配置。[安装 Codex CLI](https://learn.chatgpt.com/docs/codex/cli) |
 

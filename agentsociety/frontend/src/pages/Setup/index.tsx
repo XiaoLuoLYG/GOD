@@ -3,12 +3,14 @@ import {
     Alert,
     Button,
     Card,
+    Checkbox,
     Col,
-    Divider,
     Form,
+    Grid,
     Input,
     InputNumber,
     Modal,
+    Popconfirm,
     Row,
     Select,
     Space,
@@ -24,7 +26,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import {
     ApiOutlined,
-    CheckCircleOutlined,
+    ExportOutlined,
     CompassOutlined,
     DeleteOutlined,
     EditOutlined,
@@ -32,7 +34,9 @@ import {
     ImportOutlined,
     PlayCircleOutlined,
     QuestionCircleOutlined,
-    RobotOutlined,
+    LockOutlined,
+    ReloadOutlined,
+    RightOutlined,
     SaveOutlined,
     ThunderboltOutlined,
     UserAddOutlined,
@@ -117,12 +121,14 @@ type SetupStatus = {
     model_config: Record<string, RedactedValue>;
     codex_status?: CodexStatus | null;
     current_experiment?: {
+        label?: string;
         hypothesis_id?: string;
         experiment_id?: string;
         workspace_path?: string;
     } | null;
     can_resume_current?: boolean;
     setup_mode?: boolean;
+    launcher_platform?: 'windows' | 'posix';
     default_experiment?: {
         key?: string;
         label?: string;
@@ -143,6 +149,7 @@ type SetupStatus = {
         experiment_id: string;
         workspace_path: string;
         config_exists: boolean;
+        agent_count?: number | null;
         replay_db_exists?: boolean;
         public_slug?: string;
         image?: string;
@@ -174,6 +181,8 @@ type CompleteRoleVisualsResponse = {
     completed_count: number;
     failed_count: number;
 };
+
+type BuiltInExperiment = NonNullable<SetupStatus['default_experiments']>[number];
 
 type LatestDraftPayload = {
     generated_at?: string;
@@ -220,11 +229,6 @@ const fetchJson = async <T,>(url: string, options?: RequestInit): Promise<T> => 
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const compactJson = (value: any, length = 140) => {
-    const text = JSON.stringify(value ?? {});
-    return text.length > length ? `${text.slice(0, length)}...` : text;
-};
-
 const agentName = (agent: AgentRecord) => (
     String(agent.kwargs?.name || agent.kwargs?.profile?.name || `Agent ${agent.agent_id}`)
 );
@@ -238,8 +242,8 @@ const roleImageCount = (agents: AgentRecord[]) => (
 );
 
 const help = (text: string) => (
-    <Tooltip title={text}>
-        <QuestionCircleOutlined className="setup-help-icon" />
+    <Tooltip title={text} trigger={['hover', 'focus', 'click']}>
+        <QuestionCircleOutlined tabIndex={0} aria-label={text} className="setup-help-icon" />
     </Tooltip>
 );
 
@@ -256,11 +260,43 @@ const getEnvModule = (draft: DraftPayload) => draft.init_config.env_modules[0];
 
 const cloneDraft = (draft: DraftPayload): DraftPayload => JSON.parse(JSON.stringify(draft));
 
+// A restored draft can contain JSON that parses but isn't an object.
+const readDraftField = (text: string, field: 'experiment_context' | 'steps') => {
+    try {
+        return { value: parseJsonObject(text, field), error: null };
+    } catch (error) {
+        return { value: null, error: errorText(error) };
+    }
+};
+
+const withDraftContext = (draft: DraftPayload, context: DraftPayload['experiment_context']) => {
+    const next = cloneDraft(draft);
+    next.experiment_context = context;
+    for (const agent of next.init_config.agents) {
+        agent.kwargs = {
+            ...agent.kwargs,
+            experiment_context: context,
+            profile: { ...agent.kwargs?.profile, scenario: String(context.background || '') },
+        };
+    }
+    return next;
+};
+
+// Bundle only the project's own preview images. A frontend-only checkout can omit the site.
+const siteArt = import.meta.glob<string>([
+    '../../../../../docs/site/assets/logo_no_bg.png',
+    '../../../../../docs/site/assets/screenshots/map-{the-ville,pku}.png',
+], { eager: true, import: 'default', query: '?url' });
+
+const artwork = (path?: string) => path ? siteArt[`../../../../../docs/site/${path}`] : undefined;
+const logo = artwork('assets/logo_no_bg.png');
+const townPreview = artwork('assets/screenshots/map-the-ville.png');
+
 const BASICS_STORAGE_KEY = 'god.setup.basics';
 
 const defaultBasicsZh: BasicsForm = {
-    title: 'Virtual Eden Civic Morning',
-    background: '请生成一个明亮、边界清晰的虚拟小镇晨间协作实验：居民、店主、学生和协调员围绕公共通知、日常任务和互助事件行动，重点观察信息传播、协作和情绪变化。',
+    title: '小镇的早晨',
+    background: '镇上临时调整了集市时间。居民、店主和学生会先通知谁？观察消息怎样传开，谁会帮忙。',
     agent_count: 10,
     map_id: 'the_ville',
     language: 'zh',
@@ -272,27 +308,28 @@ const defaultBasicsZh: BasicsForm = {
 };
 
 const defaultBasicsEn: BasicsForm = {
-    title: 'Virtual Eden Civic Morning',
-    background: 'Generate a bright, bounded virtual-town civic morning. Residents, shopkeepers, students, and coordinators respond to public notices, daily tasks, and mutual-aid events. Focus on information flow, cooperation, and emotional changes.',
-    agent_count: 10,
-    map_id: 'the_ville',
+    ...defaultBasicsZh,
+    title: 'Morning in The Ville',
+    background: 'The market opening time has changed. Who do residents, shopkeepers and students tell first? Follow how the news spreads and who lends a hand.',
     language: 'en',
-    start_t: '2026-05-11T08:20:00+08:00',
-    num_steps: 4,
-    tick: 1800,
-    movement_tiles_per_second: 8,
-    movement_min_steps_per_trip: 3,
 };
 
-const defaultBasics = defaultBasicsZh;
-
-const defaultBasicsForLanguage = (language?: string) => (
-    language?.startsWith('en') ? defaultBasicsEn : defaultBasicsZh
-);
+const defaultBasicsForLanguage = (language?: string, mapId?: string): BasicsForm => {
+    const base = language?.startsWith('en') ? defaultBasicsEn : defaultBasicsZh;
+    if (mapId !== 'pku') return base;
+    return {
+        ...base,
+        map_id: mapId,
+        title: base.language === 'en' ? 'A campus visit' : '校园来访',
+        background: base.language === 'en'
+            ? 'Visitors are arriving on campus this morning. How do students and staff coordinate the welcome, share route changes and keep classes on schedule?'
+            : '上午有访客到校。师生如何安排接待、通知路线变化，同时让其他同学按时上课？',
+    };
+};
 
 const normalizeBasicsValues = (
     values: Partial<BasicsForm> = {},
-    defaults: BasicsForm = defaultBasics
+    defaults: BasicsForm = defaultBasicsZh
 ): BasicsForm => ({
     title: String(values.title || defaults.title).trim() || defaults.title,
     background: String(values.background || defaults.background).trim() || defaults.background,
@@ -310,39 +347,39 @@ const normalizeBasicsValues = (
     ),
 });
 
-const withLocalizedBasicsText = (
-    values: Partial<BasicsForm>,
-    defaults: BasicsForm,
-): BasicsForm => normalizeBasicsValues({
-    ...values,
-    title: defaults.title,
-    background: defaults.background,
-    language: defaults.language,
-}, defaults);
+// Only replace an untouched example. The user may be writing in a different language from the UI.
+const adaptExample = (values: BasicsForm, mapId: string, language = values.language): BasicsForm => {
+    const previous = defaultBasicsForLanguage(values.language, values.map_id);
+    const next = defaultBasicsForLanguage(language, mapId);
+    const untouched = values.title === previous.title && values.background === previous.background;
+    return untouched
+        ? { ...values, map_id: mapId, language, title: next.title, background: next.background }
+        : { ...values, map_id: mapId };
+};
 
-const loadStoredBasics = (defaults: BasicsForm = defaultBasics): BasicsForm => {
-    if (typeof window === 'undefined') {
-        return defaults;
-    }
+const loadStoredBasics = (defaults: BasicsForm) => {
+    const empty = { values: defaults, languageSelected: false };
     try {
         const raw = window.localStorage.getItem(BASICS_STORAGE_KEY);
-        if (!raw) {
-            return defaults;
-        }
-        const normalized = normalizeBasicsValues(JSON.parse(raw), defaults);
-        return normalized.language !== defaults.language
-            ? withLocalizedBasicsText(normalized, defaults)
-            : normalized;
+        if (!raw) return empty;
+        const stored = JSON.parse(raw);
+        const values = normalizeBasicsValues(stored, defaults);
+        const languageSelected = stored.languageSelected === true;
+        return {
+            values: languageSelected ? values : adaptExample(values, values.map_id, defaults.language),
+            languageSelected,
+        };
     } catch {
-        return defaults;
+        return empty;
     }
 };
 
-const saveStoredBasics = (values: BasicsForm) => {
-    if (typeof window === 'undefined') {
-        return;
+const saveStoredBasics = (values: BasicsForm, languageSelected: boolean) => {
+    try {
+        window.localStorage.setItem(BASICS_STORAGE_KEY, JSON.stringify({ ...values, languageSelected }));
+    } catch {
+        // The active form still works if this browser blocks local storage.
     }
-    window.localStorage.setItem(BASICS_STORAGE_KEY, JSON.stringify(values));
 };
 
 const PENDING_LAUNCH_STORAGE_KEY = 'god.setup.pendingLaunch';
@@ -382,19 +419,6 @@ const replayPathForLaunch = (result: LaunchResult) => (
     `/pixel-replay/${encodeURIComponent(result.hypothesis_id)}/${encodeURIComponent(result.experiment_id)}?workspace_path=${encodeURIComponent(result.workspace_path)}`
 );
 
-const basicsMatch = (left: BasicsForm, right: BasicsForm) => (
-    left.title === right.title
-    && left.background === right.background
-    && left.agent_count === right.agent_count
-    && left.map_id === right.map_id
-    && left.language === right.language
-    && left.start_t === right.start_t
-    && left.num_steps === right.num_steps
-    && left.tick === right.tick
-    && left.movement_tiles_per_second === right.movement_tiles_per_second
-    && left.movement_min_steps_per_trip === right.movement_min_steps_per_trip
-);
-
 export default function SetupPage() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -406,6 +430,8 @@ export default function SetupPage() {
         () => defaultBasicsForLanguage(i18n.language),
         [i18n.language]
     );
+    const screens = Grid.useBreakpoint();
+    const desktop = !!screens.lg;
     const [messageApi, messageContextHolder] = message.useMessage();
     const [status, setStatus] = useState<SetupStatus | null>(null);
     const [restoredPendingLaunch] = useState(readPendingLaunch);
@@ -418,36 +444,55 @@ export default function SetupPage() {
     const [checkingCodex, setCheckingCodex] = useState(false);
     const [testingConnection, setTestingConnection] = useState(false);
     const [connectionResult, setConnectionResult] = useState<ConnectionResult | null>(null);
+    const [acceptFailedTest, setAcceptFailedTest] = useState(false);
+    const [modelEdited, setModelEdited] = useState(false);
     const [generating, setGenerating] = useState(false);
     const [publishing, setPublishing] = useState(false);
     const [builtinModalOpen, setBuiltinModalOpen] = useState(false);
     const [startingBuiltin, setStartingBuiltin] = useState<string | null>(null);
-    const [builtinAgentCounts, setBuiltinAgentCounts] = useState<Record<string, number>>({});
+    useEffect(() => {
+        if (desktop) setBuiltinModalOpen(false);
+    }, [desktop]);
     const [latestDraftAvailable, setLatestDraftAvailable] = useState(false);
     const [launchPending, setLaunchPending] = useState<PendingLaunch | null>(restoredPendingLaunch);
     const [packageImportOpen, setPackageImportOpen] = useState<false | 'map' | 'experiment'>(false);
     const [agentModalOpen, setAgentModalOpen] = useState(false);
     const [editingAgentId, setEditingAgentId] = useState<number | null>(null);
     const [completingRoleImages, setCompletingRoleImages] = useState(false);
-    const [contextJsonText, setContextJsonText] = useState('');
-    const [stepsJsonText, setStepsJsonText] = useState('');
-    const [contextJsonError, setContextJsonError] = useState<string | null>(null);
-    const [stepsJsonError, setStepsJsonError] = useState<string | null>(null);
-    const [basicsValues, setBasicsValues] = useState<BasicsForm>(() => loadStoredBasics(localizedDefaultBasics));
+    // A deleted resident's ID can be reused, including after loading another draft.
+    const roleImageTargets = useRef(new Set<number>());
+    const [contextInput, setContextInput] = useState<string | null>(null);
+    const [stepsInput, setStepsInput] = useState<string | null>(null);
+    const contextJsonText = contextInput ?? jsonStringify(draft?.experiment_context);
+    const stepsJsonText = stepsInput ?? jsonStringify(draft?.steps);
+    const [editSource, setEditSource] = useState(false);
+    const { value: context, error: contextJsonError } = useMemo(
+        () => readDraftField(contextJsonText, 'experiment_context'), [contextJsonText],
+    );
+    const { value: steps, error: stepsJsonError } = useMemo(
+        () => readDraftField(stepsJsonText, 'steps'), [stepsJsonText],
+    );
+    const [initialBasics] = useState(() => loadStoredBasics(localizedDefaultBasics));
+    const languageSelected = useRef(initialBasics.languageSelected);
+    const [basicsValues, setBasicsValues] = useState(initialBasics.values);
     const basicsRef = useRef<BasicsForm>(basicsValues);
-    const previousDefaultBasicsRef = useRef<BasicsForm>(localizedDefaultBasics);
     const requestedMapId = String(searchParams.get('map_id') || '').trim();
     const [agentInitialValues, setAgentInitialValues] = useState<AgentFormValues | null>(null);
     const [modelForm] = Form.useForm<ModelForm>();
     const modelBusy = loadingStatus || testingConnection || savingModel;
-    const saveDisabled = !!launchPending || modelBusy || !status;
+    const testFailed = !!connectionResult && (connectionResult.model !== 'connected'
+        || (!!connectionResult.codex && connectionResult.codex !== 'connected'));
+    const saveDisabled = !!launchPending || modelBusy || !status || (testFailed && !acceptFailedTest);
+    const canUseSavedModel = !modelEdited && !testFailed && status?.model_config.GOD_LLM_API_KEY?.configured
+        && status.model_config.GOD_LLM_MODEL?.configured;
+    const windows = status?.launcher_platform === 'windows';
     const selectedRuntime = Form.useWatch('GOD_AGENT_BACKEND', modelForm);
     const hideConfiguredServiceSettings = selectedRuntime === 'codex'
         && status?.model_config.GOD_LLM_API_KEY?.configured
         && status.model_config.GOD_LLM_MODEL?.configured;
     const [basicsForm] = Form.useForm<BasicsForm>();
     const selectedMapId = String(
-        draft?.init_config?.env_modules?.[0]?.kwargs?.map_id
+        (currentStep >= 4 && draft?.init_config?.env_modules?.[0]?.kwargs?.map_id)
         || basicsValues.map_id
         || status?.selected_map_id
         || 'the_ville'
@@ -472,17 +517,28 @@ export default function SetupPage() {
             defaultValue: defaultExperimentLocale(item).label || item.label,
         }) as string
     );
+    const builtinFor = (experiment?: SetupStatus['current_experiment']) => (
+        experiment?.hypothesis_id ? status?.default_experiments?.find(item =>
+            item.hypothesis_id === experiment.hypothesis_id && item.experiment_id === experiment.experiment_id
+            && (!item.workspace_path || !experiment.workspace_path || item.workspace_path === experiment.workspace_path)
+        ) : undefined
+    );
+    const current = status?.current_experiment;
+    const currentBuiltin = builtinFor(current);
+    const currentName = currentBuiltin ? defaultExperimentLabel(currentBuiltin) : current?.label || current?.hypothesis_id;
+    const launching = builtinFor(launchPending);
+    const canResume = status?.setup_mode && status.can_resume_current;
     const defaultExperimentDescription = (item: NonNullable<SetupStatus['default_experiments']>[number]) => (
         t(`setup.defaultExperiments.${item.key}.description`, {
             defaultValue: defaultExperimentLocale(item).description
                 || item.description
-                || `${item.hypothesis_id} / ${item.experiment_id}`,
+                || [item.hypothesis_id, item.experiment_id].filter(Boolean).join(' / '),
         }) as string
     );
     const mapOptions = useMemo(() => (
         (status?.maps || []).map((item) => ({
             value: item.map_id,
-            label: `${mapDisplayName(item)} (${item.location_count}/${item.interaction_count})`,
+            label: mapDisplayName(item),
             disabled: !item.validation_status?.ok,
         }))
     ), [i18n.language, status?.maps]);
@@ -501,7 +557,17 @@ export default function SetupPage() {
         }
         return path;
     };
-    const draftJsonHasErrors = Boolean(contextJsonError || stepsJsonError);
+    const draftJsonError = contextJsonError || stepsJsonError;
+    const invalidField = contextJsonError ? copy('edit.contextJsonInvalid') : copy('edit.stepsJsonInvalid');
+    const draftErrorNotice = draftJsonError && (
+        <Alert
+            id="setup-draft-error"
+            type="error"
+            showIcon
+            message={<Space>{invalidField}{help(draftJsonError)}</Space>}
+            style={{ marginTop: 12 }}
+        />
+    );
 
     const loadStatus = async (): Promise<SetupStatus | null> => {
         // Reloading and returning from a failed launch can request status at the same time.
@@ -513,6 +579,8 @@ export default function SetupPage() {
             setStatus(payload);
             setCodexStatus(payload.codex_status || null);
             setConnectionResult(null);
+            setAcceptFailedTest(false);
+            setModelEdited(false);
             const storedBasics = basicsRef.current;
             const defaultMapId = localizedDefaultBasics.map_id || 'the_ville';
             const selectedMapId = payload.selected_map_id || defaultMapId;
@@ -521,14 +589,14 @@ export default function SetupPage() {
                 : false;
             const selectedMapExists = (payload.maps || []).some((item) => item.map_id === selectedMapId);
             if (requestedMapExists) {
-                syncBasicsValues({ ...storedBasics, map_id: requestedMapId });
-                basicsForm.setFieldsValue({ map_id: requestedMapId });
+                basicsForm.setFieldsValue(syncBasicsValues(adaptExample(storedBasics, requestedMapId)));
                 setCurrentStep(2);
             } else if (selectedMapExists && storedBasics.map_id === defaultMapId && selectedMapId !== defaultMapId) {
-                syncBasicsValues({ ...storedBasics, map_id: selectedMapId });
-                basicsForm.setFieldsValue({ map_id: selectedMapId });
+                basicsForm.setFieldsValue(syncBasicsValues(adaptExample(storedBasics, selectedMapId)));
             }
             modelForm.setFieldsValue({
+                GOD_LLM_API_KEY: '',
+                GOD_EMBEDDING_API_KEY: '',
                 GOD_LLM_API_BASE: payload.model_config.GOD_LLM_API_BASE?.value || 'https://api.openai.com/v1',
                 GOD_LLM_MODEL: payload.model_config.GOD_LLM_MODEL?.value || '',
                 GOD_EMBEDDING_API_BASE: payload.model_config.GOD_EMBEDDING_API_BASE?.value || '',
@@ -555,21 +623,21 @@ export default function SetupPage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    useEffect(() => {
-        if (!draft) {
-            setContextJsonText('');
-            setStepsJsonText('');
-            setContextJsonError(null);
-            setStepsJsonError(null);
-            return;
-        }
-        setContextJsonText(jsonStringify(draft.experiment_context));
-        setStepsJsonText(jsonStringify(draft.steps));
-        setContextJsonError(null);
-        setStepsJsonError(null);
-    }, [draft]);
+    // Keep unfinished JSON when changing a different tab in the same draft.
+    const resetDraftInputs = () => {
+        setContextInput(null);
+        setStepsInput(null);
+        setEditSource(false);
+    };
 
     useEffect(() => {
+        const previous = document.title;
+        document.title = t('setup.header.title');
+        return () => { document.title = previous; };
+    }, [t]);
+
+    useEffect(() => {
+        window.scrollTo(0, 0);
         if (currentStep === 2) {
             basicsForm.setFieldsValue(basicsValues);
         }
@@ -589,50 +657,63 @@ export default function SetupPage() {
         }
     };
 
+    const validateModel = async () => modelForm.validateFields().catch(({ errorFields }) => {
+        const first = errorFields?.[0]?.name;
+        if (first) modelForm.scrollToField(first, { block: 'center', focus: true });
+        return null;
+    });
+
     const testConnection = async () => {
+        const values = await validateModel();
+        if (!values) return;
+        setAcceptFailedTest(false);
         setConnectionResult(null);
         setTestingConnection(true);
         try {
             const result = await fetchJson<ConnectionResult>('/api/v1/god/setup/test-connection', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(cleanModelValues(modelForm.getFieldsValue())),
+                body: JSON.stringify(cleanModelValues(values)),
             });
             setConnectionResult(result);
         } catch {
-            messageApi.error(copy('model.connectionRequestFailed'));
+            setConnectionResult({ model: 'request_failed', codex: null });
         } finally {
             setTestingConnection(false);
         }
     };
 
     const saveModelConfig = async (resumeCurrent = false) => {
-        const values = await modelForm.validateFields().catch(() => null);
-        if (!values) return;
-        if (!values.GOD_LLM_API_KEY?.trim() && !status?.model_config.GOD_LLM_API_KEY?.configured) {
-            messageApi.warning(copy('messages.apiKeyRequired'));
-            return;
-        }
-        setSavingModel(true);
+        if (saveDisabled) return;
         try {
-            const payload = await persistModelConfig(values);
-            setStatus(payload);
-            setCodexStatus(payload.codex_status || null);
-            if (resumeCurrent) {
+            if (!resumeCurrent || !canUseSavedModel) {
+                const values = await validateModel();
+                if (!values) return;
+                setSavingModel(true);
+                const payload = await persistModelConfig(values);
+                setStatus(payload);
+                setCodexStatus(payload.codex_status || null);
+                modelForm.setFieldsValue({ GOD_LLM_API_KEY: '', GOD_EMBEDDING_API_KEY: '' });
+                setModelEdited(false);
+                setAcceptFailedTest(false);
+                setConnectionResult(null);
+                if (!resumeCurrent) {
+                    messageApi.success(copy('messages.modelSaved'));
+                    setCurrentStep(1);
+                    return;
+                }
                 if (!payload.model_config.GOD_LLM_API_KEY?.configured) {
                     messageApi.warning(copy('messages.apiKeyRequired'));
                     return;
                 }
-                const result = await fetchJson<LaunchResult>('/api/v1/god/setup/start-request', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: '{}',
-                });
-                completeLaunch(result, true, 0);
-                return;
             }
-            messageApi.success(copy('messages.modelSaved'));
-            setCurrentStep(1);
+            setSavingModel(true);
+            const result = await fetchJson<LaunchResult>('/api/v1/god/setup/start-request', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}',
+            });
+            completeLaunch(result, true, 0);
         } catch (error) {
             messageApi.error(copy(
                 resumeCurrent ? 'messages.resumeCurrentFailed' : 'messages.saveModelFailed',
@@ -681,7 +762,7 @@ export default function SetupPage() {
         const normalized = normalizeBasicsValues(values, localizedDefaultBasics);
         basicsRef.current = normalized;
         setBasicsValues(normalized);
-        saveStoredBasics(normalized);
+        saveStoredBasics(normalized, languageSelected.current);
         return normalized;
     };
 
@@ -689,7 +770,7 @@ export default function SetupPage() {
         setPackageImportOpen(false);
         const nextStatus = await loadStatus();
         if (result.package_type === 'map' && result.resource_id) {
-            const normalized = syncBasicsValues({ ...basicsRef.current, map_id: result.resource_id });
+            const normalized = syncBasicsValues(adaptExample(basicsRef.current, result.resource_id));
             basicsForm.setFieldsValue(normalized);
             setCurrentStep(2);
         }
@@ -736,13 +817,14 @@ export default function SetupPage() {
             setLatestDraftAvailable(true);
             // A Map Studio link takes priority. The previous draft is still available via Resume.
             if (preserveMapSelection) return true;
+            if (navigateToDraft) {
+                roleImageTargets.current.clear();
+                resetDraftInputs();
+            }
             setDraft((current) => (!current || navigateToDraft ? nextDraft : current));
-            if (payload.basics) {
-                const latestMatchesUiLanguage = payload.basics.language === localizedDefaultBasics.language;
-                if (navigateToDraft || latestMatchesUiLanguage) {
-                    const normalized = syncBasicsValues({ ...basicsRef.current, ...payload.basics });
-                    basicsForm.setFieldsValue(normalized);
-                }
+            if (navigateToDraft && payload.basics) {
+                if (payload.basics.language) languageSelected.current = true;
+                basicsForm.setFieldsValue(syncBasicsValues({ ...basicsRef.current, ...payload.basics }));
             }
             if (navigateToDraft) {
                 setCurrentStep(4);
@@ -755,23 +837,14 @@ export default function SetupPage() {
     };
 
     useEffect(() => {
-        const previousDefaults = previousDefaultBasicsRef.current;
-        if (basicsRef.current.language !== localizedDefaultBasics.language) {
-            const next = withLocalizedBasicsText(basicsRef.current, localizedDefaultBasics);
-            basicsRef.current = next;
-            setBasicsValues(next);
-            saveStoredBasics(next);
-            basicsForm.setFieldsValue(next);
-            previousDefaultBasicsRef.current = localizedDefaultBasics;
-            return;
-        }
-        if (basicsMatch(basicsRef.current, previousDefaults)) {
-            basicsRef.current = localizedDefaultBasics;
-            setBasicsValues(localizedDefaultBasics);
-            saveStoredBasics(localizedDefaultBasics);
-            basicsForm.setFieldsValue(localizedDefaultBasics);
-        }
-        previousDefaultBasicsRef.current = localizedDefaultBasics;
+        const current = basicsRef.current;
+        if (languageSelected.current || current.language === localizedDefaultBasics.language) return;
+        const next = adaptExample(current, current.map_id, localizedDefaultBasics.language);
+        if (next.language === current.language) return;
+        basicsRef.current = next;
+        setBasicsValues(next);
+        saveStoredBasics(next, false);
+        basicsForm.setFieldsValue(next);
     }, [basicsForm, localizedDefaultBasics]);
 
     const persistBasicsFromForm = async () => {
@@ -782,9 +855,14 @@ export default function SetupPage() {
     };
 
     const goToStep = async (targetStep: number) => {
-        if (targetStep !== currentStep) {
-            abandonPendingLaunch();
+        if (currentStep === 0 && targetStep > 0) {
+            if (modelBusy) return;
+            if (!canUseSavedModel) {
+                messageApi.warning(copy('model.saveFirst'));
+                return;
+            }
         }
+        if (startingBuiltin || generating || publishing || launchPending) return;
         if (currentStep === 2 && targetStep > 2) {
             try {
                 await persistBasicsFromForm();
@@ -810,6 +888,8 @@ export default function SetupPage() {
                     basics: basicsPayload,
                 }),
             });
+            roleImageTargets.current.clear();
+            resetDraftInputs();
             setDraft(payload);
             setLatestDraftAvailable(true);
             setCurrentStep(4);
@@ -821,30 +901,27 @@ export default function SetupPage() {
         }
     };
 
-    const builtinAgentCountFor = (key: string) => {
-        const selected = builtinAgentCounts[key];
-        const fallback = basicsRef.current.agent_count || 10;
-        const value = selected ?? fallback;
-        if (!Number.isFinite(value)) {
-            return fallback;
-        }
-        return Math.min(50, Math.max(1, Math.round(value)));
-    };
-
-    const startBuiltinExperiment = async (key: string) => {
+    const startBuiltinExperiment = async (item: BuiltInExperiment) => {
         if (!status?.model_config.GOD_LLM_API_KEY?.configured || !status.model_config.GOD_LLM_MODEL?.configured) {
             setBuiltinModalOpen(false);
             setCurrentStep(0);
             messageApi.warning(copy('messages.saveModelBeforeLaunch'));
             return;
         }
-        setStartingBuiltin(key);
+        setStartingBuiltin(item.key);
         try {
-            const result = await fetchJson<LaunchResult>('/api/v1/god/setup/start-default', {
+            const response = await fetchCustom('/api/v1/god/setup/start-default', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ experiment_key: key }),
+                body: JSON.stringify({ experiment_key: item.key, expected_agent_count: item.agent_count }),
             });
+            if (response.status === 409) {
+                messageApi.warning(copy('choice.rosterChanged'));
+                await loadStatus();
+                return;
+            }
+            if (!response.ok) throw new Error(await response.text());
+            const result = await response.json() as LaunchResult;
             setBuiltinModalOpen(false);
             completeLaunch(result, true, 0);
         } catch (error) {
@@ -854,116 +931,33 @@ export default function SetupPage() {
         }
     };
 
-    const openBuiltinFromScratch = (
-        item: NonNullable<SetupStatus['default_experiments']>[number],
-    ) => {
+    const openBuiltinFromScratch = (item: BuiltInExperiment) => {
         abandonPendingLaunch();
-        const normalized = syncBasicsValues({
-            ...basicsRef.current,
-            map_id: item.map_id,
-            agent_count: builtinAgentCountFor(item.key),
-        });
+        const normalized = syncBasicsValues(adaptExample(basicsRef.current, item.map_id));
         basicsForm.setFieldsValue(normalized);
         setBuiltinModalOpen(false);
         setCurrentStep(2);
     };
 
-    const validateContextJsonText = (text: string) => {
-        try {
-            parseJsonObject(text, 'experiment_context');
-            setContextJsonError(null);
-        } catch (error) {
-            setContextJsonError(errorText(error));
-        }
-    };
-
-    const validateStepsJsonText = (text: string) => {
-        try {
-            parseJsonObject(text, 'steps');
-            setStepsJsonError(null);
-        } catch (error) {
-            setStepsJsonError(errorText(error));
-        }
-    };
-
-    const draftFromJsonText = () => {
-        if (!draft) return null;
-        const next = cloneDraft(draft);
-        next.experiment_context = parseJsonObject(contextJsonText, 'experiment_context');
-        next.steps = parseJsonObject(stepsJsonText, 'steps');
-        next.init_config.agents = next.init_config.agents.map((agent) => ({
-            ...agent,
-            kwargs: {
-                ...agent.kwargs,
-                experiment_context: next.experiment_context,
-                profile: {
-                    ...(agent.kwargs?.profile || {}),
-                    scenario: String(next.experiment_context.background || ''),
-                },
-            },
-        }));
+    const commitDraftJsonEdits = () => {
+        if (!draft || !context || !steps) return null;
+        const next = withDraftContext(draft, context);
+        next.steps = steps;
+        resetDraftInputs();
+        setDraft(next);
         return next;
     };
 
-    const commitDraftJsonEdits = () => {
-        try {
-            const next = draftFromJsonText();
-            if (!next) return null;
-            setContextJsonError(null);
-            setStepsJsonError(null);
-            setDraft(next);
-            return next;
-        } catch (error) {
-            const message = errorText(error);
-            if (message.includes('experiment_context')) {
-                setContextJsonError(message);
-            } else if (message.includes('steps')) {
-                setStepsJsonError(message);
-            }
-            messageApi.error(copy('edit.fixDraftJsonBeforeLaunch'));
-            return null;
-        }
+    const saveContext = () => {
+        if (contextInput === null || !context) return;
+        setDraft(current => current && withDraftContext(current, context));
+        setContextInput(null);
     };
 
-    const updateContextJson = (text: string) => {
-        if (!draft) return;
-        try {
-            const next = cloneDraft(draft);
-            next.experiment_context = parseJsonObject(text, 'experiment_context');
-            next.init_config.agents = next.init_config.agents.map((agent) => ({
-                ...agent,
-                kwargs: {
-                    ...agent.kwargs,
-                    experiment_context: next.experiment_context,
-                    profile: {
-                        ...(agent.kwargs?.profile || {}),
-                        scenario: String(next.experiment_context.background || ''),
-                    },
-                },
-            }));
-            setDraft(next);
-            setContextJsonError(null);
-            messageApi.success(copy('messages.contextUpdated'));
-        } catch (error) {
-            const message = errorText(error);
-            setContextJsonError(message);
-            messageApi.error(copy('edit.contextJsonInvalid', { error: message }));
-        }
-    };
-
-    const updateStepsJson = (text: string) => {
-        if (!draft) return;
-        try {
-            const next = cloneDraft(draft);
-            next.steps = parseJsonObject(text, 'steps');
-            setDraft(next);
-            setStepsJsonError(null);
-            messageApi.success(copy('messages.stepsUpdated'));
-        } catch (error) {
-            const message = errorText(error);
-            setStepsJsonError(message);
-            messageApi.error(copy('edit.stepsJsonInvalid', { error: message }));
-        }
+    const saveSteps = () => {
+        if (stepsInput === null || !steps) return;
+        setDraft(current => current && { ...current, steps });
+        setStepsInput(null);
     };
 
     const updateEnvField = (key: string, value: any) => {
@@ -1081,7 +1075,9 @@ export default function SetupPage() {
     };
 
     const completeRoleImages = async () => {
-        if (!draft) return;
+        if (!draft || completingRoleImages) return;
+        const targets = new Set(draft.init_config.agents.map(agent => agent.agent_id));
+        roleImageTargets.current = targets;
         setCompletingRoleImages(true);
         try {
             const result = await fetchJson<CompleteRoleVisualsResponse>('/api/v1/god/setup/agent-studio/complete-role-visuals', {
@@ -1089,15 +1085,37 @@ export default function SetupPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ draft }),
             });
-            setDraft(result.draft);
+            if (!targets.size) return;
+            // The response contains a full copy of the old draft. Apply only finished images.
+            const ready = new Set(result.results.filter(row => row.status === 'completed').map(row => row.agent_id));
+            const images = new Map(result.draft.init_config.agents
+                .filter(agent => ready.has(agent.agent_id) && targets.has(agent.agent_id))
+                .map(agent => [agent.agent_id, agent.kwargs?.profile]));
+            if (images.size) {
+                setDraft(current => {
+                    if (!current) return current;
+                    const next = cloneDraft(current);
+                    for (const agent of next.init_config.agents) {
+                        const image = images.get(agent.agent_id);
+                        if (!image) continue;
+                        agent.kwargs ??= {};
+                        agent.kwargs.profile = {
+                            ...agent.kwargs.profile,
+                            appearance: image.appearance,
+                            agent_studio: image.agent_studio ?? agent.kwargs.profile?.agent_studio,
+                        };
+                    }
+                    return next;
+                });
+            }
             if (result.failed_count > 0) {
                 messageApi.warning(copy('messages.roleImagesPartial', {
-                    completed: result.completed_count,
+                    completed: images.size,
                     failed: result.failed_count,
                 }));
             } else {
                 messageApi.success(copy('messages.roleImagesCompleted', {
-                    completed: result.completed_count,
+                    completed: images.size,
                 }));
             }
         } catch (error) {
@@ -1109,6 +1127,7 @@ export default function SetupPage() {
 
     const deleteAgent = (agentId: number) => {
         if (!draft) return;
+        roleImageTargets.current.delete(agentId);
         const next = cloneDraft(draft);
         next.init_config.agents = next.init_config.agents.filter((agent) => agent.agent_id !== agentId);
         const env = getEnvModule(next);
@@ -1121,10 +1140,7 @@ export default function SetupPage() {
 
     const publishAndStart = async () => {
         if (!draft) return;
-        if (draftJsonHasErrors) {
-            messageApi.error(copy('edit.fixDraftJsonBeforeLaunch'));
-            return;
-        }
+        if (draftJsonError) return;
         const publishDraft = commitDraftJsonEdits();
         if (!publishDraft) return;
         const modelValues = await modelForm.validateFields();
@@ -1140,7 +1156,7 @@ export default function SetupPage() {
                 }),
             });
             const setupMode = Boolean(status?.setup_mode);
-            messageApi.success(setupMode ? copy('messages.publishedQueued') : copy('messages.published'));
+            if (!setupMode) messageApi.success(copy('messages.published'));
             setCurrentStep(5);
             completeLaunch(result, setupMode, 1000);
         } catch (error) {
@@ -1150,35 +1166,39 @@ export default function SetupPage() {
         }
     };
 
+    const initialLocation = (record: AgentRecord) => (
+        <Select
+            aria-label={`${copy('edit.table.initialLocation')} #${record.agent_id}`}
+            value={getEnvModule(draft!).kwargs.initial_locations?.[String(record.agent_id)]}
+            options={locationOptions}
+            style={{ width: '100%' }}
+            onChange={(value) => updateInitialLocation(record.agent_id, value)}
+        />
+    );
+
     const agentColumns: ColumnsType<AgentRecord> = [
-        { title: copy('edit.table.id'), dataIndex: 'agent_id', width: 70 },
-        { title: copy('edit.table.name'), render: (_, record) => agentName(record), width: 180 },
+        { title: copy('edit.table.id'), dataIndex: 'agent_id', width: 70, responsive: ['md'] },
         {
-            title: copy('edit.table.role'),
-            render: (_, record) => String(record.kwargs?.profile?.role || record.kwargs?.profile?.scenario_role || '-'),
-            width: 180,
+            title: copy('edit.table.name'),
+            render: (_, record) => {
+                const role = record.kwargs?.profile?.role || record.kwargs?.profile?.scenario_role;
+                return (
+                    <div className="setup-agent-name">
+                        <Text strong>{agentName(record)}</Text>
+                        {screens.md === false && <Text type="secondary"> #{record.agent_id}</Text>}
+                        {typeof role === 'string' && role && <div>{role}</div>}
+                    </div>
+                );
+            },
         },
         {
             title: copy('edit.table.initialLocation'),
-            width: 260,
-            render: (_, record) => (
-                <Select
-                    value={getEnvModule(draft!).kwargs.initial_locations?.[String(record.agent_id)]}
-                    options={locationOptions}
-                    style={{ width: '100%' }}
-                    onChange={(value) => updateInitialLocation(record.agent_id, value)}
-                />
-            ),
+            width: 220,
+            responsive: ['md'],
+            render: (_, record) => initialLocation(record),
         },
         {
-            title: copy('edit.table.profile'),
-            render: (_, record) => (
-                <Tooltip title={<pre className="setup-json-preview">{jsonStringify(record.kwargs?.profile)}</pre>}>
-                    <Text code>{compactJson(record.kwargs?.profile)}</Text>
-                </Tooltip>
-            ),
-        },
-        {
+            responsive: ['md'],
             title: copy('edit.table.roleImage'),
             width: 150,
             render: (_, record) => (
@@ -1189,7 +1209,7 @@ export default function SetupPage() {
         },
         {
             title: copy('edit.table.actions'),
-            width: 104,
+            width: screens.md === false ? 88 : 104,
             render: (_, record) => (
                 <Space size={6}>
                     <Tooltip title={copy('edit.table.editAgent')}>
@@ -1198,53 +1218,88 @@ export default function SetupPage() {
                             icon={<EditOutlined />}
                             aria-label={copy('edit.table.editAgent')}
                             title={copy('edit.table.editAgent')}
+                            disabled={completingRoleImages}
                             onClick={() => openAgentModal(record)}
                         />
                     </Tooltip>
-                    <Tooltip title={copy('edit.table.deleteAgent')}>
+                    <Popconfirm
+                        title={copy('edit.deleteConfirm', { name: agentName(record), id: record.agent_id })}
+                        onConfirm={() => deleteAgent(record.agent_id)}
+                    >
                         <Button
                             size="small"
                             danger
                             icon={<DeleteOutlined />}
                             aria-label={copy('edit.table.deleteAgent')}
                             title={copy('edit.table.deleteAgent')}
-                            onClick={() => deleteAgent(record.agent_id)}
                         />
-                    </Tooltip>
+                    </Popconfirm>
                 </Space>
             ),
         },
     ];
 
+    const examples = (
+        <aside className="setup-examples" aria-label={copy('model.examples')}>
+            <strong>{copy('model.examples')}</strong>
+            {(['god-town', 'kev'] as const).map(slug => (
+                <a
+                    key={slug}
+                    href={`https://xiaoluolyg.github.io/GOD/replays/${slug}/?lang=${i18n.language?.startsWith('zh') ? 'zh' : 'en'}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    {desktop && slug === 'god-town' && townPreview && <img src={townPreview} alt="" />}
+                    <span>{copy(slug === 'kev' ? 'model.kev' : 'model.replay')} <ExportOutlined /></span>
+                </a>
+            ))}
+            <details className="setup-offline">
+                <summary>{copy('model.offline')}</summary>
+                <div>{copy('model.offlineHint')}</div>
+                <Text code copyable>{windows ? 'py scripts/preview.py' : 'python3 scripts/preview.py'}</Text>
+            </details>
+        </aside>
+    );
+
     const renderModelStep = () => (
-        <Card className="setup-card" title={<Space><ApiOutlined />{copy('model.title')}</Space>}>
-            <Alert
-                type="info"
-                showIcon
-                message={copy('model.notice')}
-                description={(
-                    <Space wrap size={[18, 4]}>
-                        {(['kev', 'god-town'] as const).map(slug => (
-                            <a
-                                key={slug}
-                                href={`https://xiaoluolyg.github.io/GOD/replays/${slug}/?lang=${i18n.language?.startsWith('zh') ? 'zh' : 'en'}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                            >
-                                {copy(slug === 'kev' ? 'model.kev' : 'model.replay')}
-                            </a>
-                        ))}
-                    </Space>
+        <Card className="setup-card setup-model" title={
+            <div className="setup-model-title">
+                {copy('model.title')}
+                {canResume && canUseSavedModel && (
+                    <Button
+                        type="primary"
+                        title={currentName}
+                        icon={<PlayCircleOutlined aria-hidden />}
+                        loading={savingModel}
+                        disabled={saveDisabled}
+                        onClick={() => void saveModelConfig(true)}
+                    >
+                        {currentName ? copy('model.continueNamed', { name: currentName }) : copy('model.continueCurrent')}
+                    </Button>
                 )}
-                style={{ marginBottom: 18 }}
-            />
-            <Form form={modelForm} layout="vertical" disabled={modelBusy} onValuesChange={() => setConnectionResult(null)}>
+            </div>
+        }>
+            {!desktop && examples}
+            <Form
+                form={modelForm}
+                layout="vertical"
+                disabled={modelBusy}
+                onValuesChange={changed => {
+                    setModelEdited(true);
+                    if (Object.keys(changed).some(key => key.startsWith('GOD_LLM_') || key === 'GOD_AGENT_BACKEND')) {
+                        setAcceptFailedTest(false);
+                        setConnectionResult(testFailed ? { model: 'edited', codex: null } : null);
+                    }
+                }}
+            >
                 <Form.Item
                     name="GOD_AGENT_BACKEND"
-                    label={copy('model.residentRuntime')}
+                    label={selectedRuntime === 'openai_compat'
+                        ? formLabel(copy('model.residentRuntime'), copy('model.apiRuntimeHelp'))
+                        : !selectedRuntime || selectedRuntime === 'jiuwenclaw'
+                            ? formLabel(copy('model.residentRuntime'), copy('model.jiuwenRuntimeHelp'))
+                            : copy('model.residentRuntime')}
                     initialValue="jiuwenclaw"
-                    extra={selectedRuntime === 'openai_compat' ? copy('model.apiRuntimeHelp')
-                        : !selectedRuntime || selectedRuntime === 'jiuwenclaw' ? copy('model.jiuwenRuntimeHelp') : undefined}
                 >
                     <Select
                         onChange={(runtime) => { if (runtime === 'codex' && !codexStatus) void checkCodex(); }}
@@ -1281,34 +1336,38 @@ export default function SetupPage() {
                     />
                 )}
                 <details
+                    className="setup-connection"
                     key={hideConfiguredServiceSettings ? 'configured-codex' : 'model-settings'}
                     open={!hideConfiguredServiceSettings}
                     style={{ marginBottom: 16 }}
                 >
                     <summary style={{ cursor: 'pointer' }}>{copy('model.godServiceSettings')}</summary>
                     <Row gutter={16} style={{ marginTop: 12 }}>
-                        <Col xs={24} lg={8}>
+                        <Col span={24}>
                             <Form.Item
                                 name="GOD_LLM_API_KEY"
                                 label={formLabel(copy('model.apiKey'), copy('model.apiKeyTooltip'))}
+                                rules={status?.model_config.GOD_LLM_API_KEY?.configured ? [] : [
+                                    { required: true, whitespace: true, message: copy('messages.apiKeyRequired') },
+                                ]}
                             >
                                 <Input.Password placeholder={status?.model_config.GOD_LLM_API_KEY?.configured ? copy('model.apiKeyConfiguredPlaceholder') : copy('model.apiKeyPlaceholder')} />
                             </Form.Item>
                         </Col>
-                        <Col xs={24} lg={8}>
+                        <Col xs={24} md={12}>
                             <Form.Item
                                 name="GOD_LLM_API_BASE"
                                 label={formLabel(copy('model.apiBase'), copy('model.apiBaseTooltip'))}
-                                rules={[{ required: true }]}
+                                rules={[{ required: true, whitespace: true, message: copy('model.connectionModel.invalid_base') }]}
                             >
                                 <Input />
                             </Form.Item>
                         </Col>
-                        <Col xs={24} lg={8}>
+                        <Col xs={24} md={12}>
                             <Form.Item
                                 name="GOD_LLM_MODEL"
                                 label={formLabel(copy('model.modelName'), copy('model.modelTooltip'))}
-                                rules={[{ required: true, message: copy('model.modelRequired') }]}
+                                rules={[{ required: true, whitespace: true, message: copy('model.modelRequired') }]}
                             >
                                 <Input placeholder={copy('model.modelPlaceholder')} />
                             </Form.Item>
@@ -1363,35 +1422,120 @@ export default function SetupPage() {
             {connectionResult && (
                 <Alert
                     showIcon
-                    type={connectionResult.model === 'connected' && (!connectionResult.codex || connectionResult.codex === 'connected')
-                        ? 'success' : 'warning'}
-                    message={copy(`model.connectionModel.${connectionResult.model}`)}
-                    description={connectionResult.codex && copy(`model.connectionCodex.${connectionResult.codex}`)}
+                    type={testFailed ? 'warning' : 'success'}
+                    message={copy('model.connectionModel.' + connectionResult.model)}
+                    description={(
+                        <Space direction="vertical" size={4}>
+                            {connectionResult.codex && copy('model.connectionCodex.' + connectionResult.codex)}
+                            {testFailed && (
+                                <Checkbox checked={acceptFailedTest} onChange={e => setAcceptFailedTest(e.target.checked)}>
+                                    {copy('model.acceptFailedTest')}
+                                </Checkbox>
+                            )}
+                        </Space>
+                    )}
                     style={{ marginBottom: 16 }}
                 />
             )}
-            <Space wrap>
-                <Button icon={<ApiOutlined />} loading={testingConnection} disabled={modelBusy || !status} onClick={() => void testConnection()}>
+            <div className="setup-cost">
+                <details>
+                    <summary><LockOutlined /> {copy('model.keyLocation')}</summary>
+                    {status && (
+                        <div>
+                            {copy(status.model_config.GOD_LLM_API_KEY?.configured ? 'model.apiKeyConfigured' : 'model.apiKeyMissing')}
+                            {status.env_file && <Text code copyable>{status.env_file}</Text>}
+                        </div>
+                    )}
+                </details>
+                <span id="setup-test-cost">{copy('model.notice')}</span>
+            </div>
+            <Space wrap className="setup-model-actions setup-actions">
+                <Button aria-describedby="setup-test-cost" icon={<ApiOutlined />} loading={testingConnection} disabled={modelBusy || !status} onClick={() => void testConnection()}>
                     {copy('model.testConnection')}
                 </Button>
-                {status?.setup_mode && status.can_resume_current && (
+                {canResume && !canUseSavedModel && (
                     <Button type="primary" loading={savingModel} disabled={saveDisabled} onClick={() => void saveModelConfig(true)}>
                         {copy('model.resumeCurrent')}
                     </Button>
                 )}
-                <Button icon={<SaveOutlined />} loading={savingModel} disabled={saveDisabled} onClick={() => void saveModelConfig()}>
-                    {copy('model.save')}
-                </Button>
-                {status && (
-                    <Tag>
-                        {status.model_config.GOD_LLM_API_KEY?.configured
-                            ? copy('model.apiKeyConfigured')
-                            : copy('model.apiKeyMissing')}
-                    </Tag>
+                {canUseSavedModel ? (
+                    <Button
+                        type={canResume ? 'default' : 'primary'}
+                        disabled={saveDisabled}
+                        onClick={() => void goToStep(1)}
+                    >
+                        {copy('model.useSaved')}
+                    </Button>
+                ) : (
+                    <Button
+                        type={canResume ? 'default' : 'primary'}
+                        icon={<SaveOutlined />}
+                        loading={savingModel}
+                        disabled={saveDisabled}
+                        onClick={() => void saveModelConfig()}
+                    >
+                        {copy('model.save')}
+                    </Button>
                 )}
-                <Text type="secondary">{status?.env_file}</Text>
             </Space>
         </Card>
+    );
+
+    const switchHelp = status && !status.setup_mode && (
+        <Alert
+            type="info"
+            showIcon
+            message={copy('choice.quickStartTerminal')}
+            description={<Text code copyable>{windows ? '.\\scripts\\god.cmd configure' : './scripts/god.sh configure'}</Text>}
+            style={{ marginBottom: 12 }}
+        />
+    );
+
+    const renderBuiltIns = () => (
+        <>
+            {status?.setup_mode && !!status.default_experiments?.length && (
+                <Paragraph className="setup-roster-hint">{copy('choice.rosterHint')}</Paragraph>
+            )}
+            <div className="setup-built-in-list">
+                {(status?.default_experiments || []).map((item) => (
+                    <div className="setup-built-in-item" key={item.key}>
+                        {desktop && artwork(item.image) && <img src={artwork(item.image)} alt="" />}
+                        <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                            <Space wrap>
+                                <Title level={4} style={{ margin: 0 }}>{defaultExperimentLabel(item)}</Title>
+                                <Tag>{mapDisplayName((status?.maps || []).find((map) => map.map_id === item.map_id), item.map_id)}</Tag>
+                            </Space>
+                            <Text type="secondary">{defaultExperimentDescription(item)}</Text>
+                            <Space wrap>
+                                {!item.config_exists || (item.agent_count !== undefined && !item.agent_count) ? (
+                                    <Text type="warning">{copy('choice.rosterUnavailable')}</Text>
+                                ) : status?.setup_mode ? (
+                                    <Button
+                                        type="primary"
+                                        icon={<PlayCircleOutlined />}
+                                        disabled={!!launchPending || (!!startingBuiltin && startingBuiltin !== item.key)}
+                                        loading={startingBuiltin === item.key}
+                                        onClick={() => void startBuiltinExperiment(item)}
+                                    >
+                                        {copy('choice.quickStart')}
+                                        {item.agent_count !== undefined && ' · ' + copy('choice.residents', { count: item.agent_count })}
+                                    </Button>
+                                ) : item.agent_count !== undefined && (
+                                    <Tag>{copy('choice.residents', { count: item.agent_count })}</Tag>
+                                )}
+                                <Button
+                                    icon={<EditOutlined />}
+                                    disabled={!!launchPending || !!startingBuiltin}
+                                    onClick={() => openBuiltinFromScratch(item)}
+                                >
+                                    {copy('choice.openDefault')}
+                                </Button>
+                            </Space>
+                        </Space>
+                    </div>
+                ))}
+            </div>
+        </>
     );
 
     const renderBuiltInExperimentModal = () => (
@@ -1402,132 +1546,94 @@ export default function SetupPage() {
             footer={null}
             width="min(860px, 92vw)"
         >
-            {!status?.setup_mode && (
-                <Alert type="info" showIcon message={copy('choice.quickStartTerminal')} style={{ marginBottom: 12 }} />
-            )}
-            <div className="setup-built-in-list">
-                {(status?.default_experiments || []).map((item) => (
-                    <div className="setup-built-in-item" key={item.key}>
-                        <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                            <Space wrap>
-                                <Title level={4} style={{ margin: 0 }}>{defaultExperimentLabel(item)}</Title>
-                                <Tag>{mapDisplayName((status?.maps || []).find((map) => map.map_id === item.map_id), item.map_id)}</Tag>
-                            </Space>
-                            <Text type="secondary">{defaultExperimentDescription(item)}</Text>
-                            {status?.setup_mode && (
-                                <Button
-                                    type="primary"
-                                    icon={<PlayCircleOutlined />}
-                                    disabled={!item.config_exists || !!launchPending || (!!startingBuiltin && startingBuiltin !== item.key)}
-                                    loading={startingBuiltin === item.key}
-                                    onClick={() => void startBuiltinExperiment(item.key)}
-                                >
-                                    {copy('choice.quickStart')}
-                                </Button>
-                            )}
-                            <Space wrap align="end">
-                                <div>
-                                    <Text type="secondary">{copy('basics.agentCount')}</Text>
-                                    <InputNumber
-                                        min={1}
-                                        max={50}
-                                        precision={0}
-                                        value={builtinAgentCountFor(item.key)}
-                                        aria-label={copy('basics.agentCount')}
-                                        style={{ width: 88, display: 'block', marginTop: 4 }}
-                                        onChange={(value) => {
-                                            const next = Number(value);
-                                            setBuiltinAgentCounts((current) => ({
-                                                ...current,
-                                                [item.key]: Number.isFinite(next)
-                                                    ? Math.min(50, Math.max(1, Math.round(next)))
-                                                    : builtinAgentCountFor(item.key),
-                                            }));
-                                        }}
-                                    />
-                                </div>
-                                <Button
-                                    icon={<EditOutlined />}
-                                    disabled={!item.config_exists || !!launchPending || !!startingBuiltin}
-                                    onClick={() => openBuiltinFromScratch(item)}
-                                >
-                                    {copy('choice.openDefault')}
-                                </Button>
-                            </Space>
-                        </Space>
-                    </div>
-                ))}
-            </div>
+            {switchHelp}
+            {renderBuiltIns()}
         </Modal>
     );
 
+    const openDraft = async () => {
+        if (draft) {
+            setCurrentStep(4);
+        } else if (!await loadLatestDraft(true)) {
+            messageApi.info(copy('generate.noDraft'));
+        }
+    };
+
     const renderExperimentChoiceStep = () => (
-        <Card className="setup-card" title={<Space><ExperimentOutlined />{copy('choice.title')}</Space>}>
-            <Alert
-                type="info"
-                showIcon
-                message={copy('choice.notice')}
-                description={copy('choice.description')}
-                style={{ marginBottom: 18 }}
-            />
+        <Card className="setup-card setup-picker" title={copy('choice.title')}>
+            {switchHelp || (status?.current_experiment?.hypothesis_id && (
+                <Alert type="warning" showIcon message={copy('choice.notice')} style={{ marginBottom: 16 }} />
+            ))}
+            {desktop && renderBuiltIns()}
             <div className="setup-choice-grid">
-                <div className="setup-choice-panel">
-                    <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                        <Title level={4} style={{ margin: 0 }}>{copy('choice.builtinTitle')}</Title>
-                        <Text type="secondary">{copy('choice.builtinDescription')}</Text>
-                        <Button
-                            type="primary"
-                            icon={<ExperimentOutlined />}
-                            disabled={!!launchPending}
-                            onClick={() => setBuiltinModalOpen(true)}
-                        >
-                            {copy('choice.chooseBuiltin')}
-                        </Button>
-                    </Space>
-                </div>
-                <div className="setup-choice-panel">
-                    <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                        <Title level={4} style={{ margin: 0 }}>{copy('choice.importTitle')}</Title>
-                        <Text type="secondary">{copy('choice.importDescription')}</Text>
-                        <Button icon={<ImportOutlined />} onClick={() => setPackageImportOpen('experiment')}>
-                            {copy('choice.importExperiment')}
-                        </Button>
-                    </Space>
-                </div>
-                <div className="setup-choice-panel">
-                    <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                        <Title level={4} style={{ margin: 0 }}>{copy('choice.customTitle')}</Title>
-                        <Text type="secondary">{copy('choice.customDescription')}</Text>
-                        <Button icon={<EditOutlined />} onClick={() => {
-                            abandonPendingLaunch();
-                            setCurrentStep(2);
-                        }}>
-                            {copy('choice.createCustom')}
-                        </Button>
-                    </Space>
-                </div>
+                {!desktop && (
+                    <Button
+                        className="setup-choice"
+                        icon={<ExperimentOutlined />}
+                        disabled={!!launchPending}
+                        onClick={() => setBuiltinModalOpen(true)}
+                    >
+                        {copy('choice.chooseBuiltin')}
+                        <RightOutlined aria-hidden />
+                    </Button>
+                )}
+                <Button
+                    className="setup-choice"
+                    icon={<ImportOutlined />}
+                    disabled={!!launchPending || !!startingBuiltin}
+                    onClick={() => setPackageImportOpen('experiment')}
+                >
+                    {copy('choice.importExperiment')}
+                    <span className="setup-choice-note">{copy('choice.startOnInstall')}</span>
+                    <RightOutlined aria-hidden />
+                </Button>
+                <Button
+                    className="setup-choice"
+                    icon={<EditOutlined />}
+                    disabled={!!launchPending || !!startingBuiltin}
+                    onClick={() => {
+                        abandonPendingLaunch();
+                        setCurrentStep(2);
+                    }}
+                >
+                    {copy('choice.createCustom')}
+                    <RightOutlined aria-hidden />
+                </Button>
+                {desktop && (draft || latestDraftAvailable) && (
+                    <Button
+                        className="setup-choice"
+                        icon={<EditOutlined />}
+                        disabled={!!launchPending || !!startingBuiltin}
+                        onClick={() => void openDraft()}
+                    >
+                        {copy('generate.viewDraft')}
+                        <RightOutlined aria-hidden />
+                    </Button>
+                )}
             </div>
         </Card>
     );
 
     const renderBasicsStep = () => (
-        <Card className="setup-card" title={<Space><ExperimentOutlined />{copy('basics.title')}</Space>}>
-            <Alert
-                type="warning"
-                showIcon
-                message={copy('basics.notice')}
-                style={{ marginBottom: 18 }}
-            />
+        <Card className="setup-card" title={<Space>{copy('basics.title')}{help(copy('basics.notice'))}</Space>}>
             <Form
                 form={basicsForm}
                 layout="vertical"
                 initialValues={basicsValues}
-                onValuesChange={(_, allValues) => {
-                    syncBasicsValues({ ...basicsRef.current, ...allValues });
+                onValuesChange={(changed, allValues) => {
+                    const current = basicsRef.current;
+                    if (changed.language) languageSelected.current = true;
+                    if (changed.map_id || changed.language) {
+                        const next = adaptExample(current, changed.map_id || current.map_id, changed.language);
+                        basicsForm.setFieldsValue({ title: next.title, background: next.background });
+                        syncBasicsValues({ ...current, ...allValues, title: next.title, background: next.background });
+                    } else {
+                        syncBasicsValues({ ...current, ...allValues });
+                    }
                 }}
             >
                 <Row gutter={16}>
-                    <Col xs={24} lg={12}>
+                    <Col xs={24} lg={8}>
                         <Form.Item
                             name="title"
                             label={formLabel(copy('basics.experimentTitle'), copy('basics.experimentTitleTooltip'))}
@@ -1570,46 +1676,6 @@ export default function SetupPage() {
                     </Col>
                     <Col xs={12} lg={4}>
                         <Form.Item
-                            name="num_steps"
-                            label={formLabel(copy('basics.initialSteps'), copy('basics.initialStepsTooltip'))}
-                        >
-                            <InputNumber min={1} max={100} placeholder="4" style={{ width: '100%' }} />
-                        </Form.Item>
-                    </Col>
-                    <Col xs={12} lg={4}>
-                        <Form.Item
-                            name="tick"
-                            label={formLabel(copy('basics.tick'), copy('basics.tickTooltip'))}
-                        >
-                            <InputNumber min={1} placeholder="1800" style={{ width: '100%' }} />
-                        </Form.Item>
-                    </Col>
-                    <Col xs={24} lg={8}>
-                        <Form.Item
-                            name="start_t"
-                            label={formLabel(copy('basics.startTime'), copy('basics.startTimeTooltip'))}
-                        >
-                            <Input placeholder="2026-05-11T08:20:00+08:00" />
-                        </Form.Item>
-                    </Col>
-                    <Col xs={12} lg={4}>
-                        <Form.Item
-                            name="movement_tiles_per_second"
-                            label={formLabel(copy('basics.movementSpeed'), copy('basics.movementSpeedTooltip'))}
-                        >
-                            <InputNumber min={0.1} step={0.5} placeholder="8" style={{ width: '100%' }} />
-                        </Form.Item>
-                    </Col>
-                    <Col xs={12} lg={4}>
-                        <Form.Item
-                            name="movement_min_steps_per_trip"
-                            label={formLabel(copy('basics.minSteps'), copy('basics.minStepsTooltip'))}
-                        >
-                            <InputNumber min={1} placeholder="3" style={{ width: '100%' }} />
-                        </Form.Item>
-                    </Col>
-                    <Col xs={24} lg={8}>
-                        <Form.Item
                             name="language"
                             label={formLabel(copy('basics.outputLanguage'), copy('basics.outputLanguageTooltip'))}
                         >
@@ -1622,31 +1688,77 @@ export default function SetupPage() {
                             label={formLabel(copy('basics.background'), copy('basics.backgroundTooltip'))}
                         >
                             <Input.TextArea
-                                rows={8}
+                                rows={4}
                                 placeholder={copy('basics.backgroundPlaceholder')}
                             />
                         </Form.Item>
                     </Col>
                 </Row>
+                <details className="setup-timing">
+                    <summary>{copy('basics.timing')}</summary>
+                    <Row gutter={16}>
+                        <Col xs={12} lg={4}>
+                            <Form.Item
+                                name="num_steps"
+                                label={formLabel(copy('basics.initialSteps'), copy('basics.initialStepsTooltip'))}
+                            >
+                                <InputNumber min={1} max={100} placeholder="4" style={{ width: '100%' }} />
+                            </Form.Item>
+                        </Col>
+                        <Col xs={12} lg={4}>
+                            <Form.Item
+                                name="tick"
+                                label={formLabel(copy('basics.tick'), copy('basics.tickTooltip'))}
+                            >
+                                <InputNumber min={1} placeholder="1800" style={{ width: '100%' }} />
+                            </Form.Item>
+                        </Col>
+                        <Col xs={24} lg={8}>
+                            <Form.Item
+                                name="start_t"
+                                label={formLabel(copy('basics.startTime'), copy('basics.startTimeTooltip'))}
+                            >
+                                <Input placeholder="2026-05-11T08:20:00+08:00" />
+                            </Form.Item>
+                        </Col>
+                        <Col xs={12} lg={4}>
+                            <Form.Item
+                                name="movement_tiles_per_second"
+                                label={formLabel(copy('basics.movementSpeed'), copy('basics.movementSpeedTooltip'))}
+                            >
+                                <InputNumber min={0.1} step={0.5} placeholder="8" style={{ width: '100%' }} />
+                            </Form.Item>
+                        </Col>
+                        <Col xs={12} lg={4}>
+                            <Form.Item
+                                name="movement_min_steps_per_trip"
+                                label={formLabel(copy('basics.minSteps'), copy('basics.minStepsTooltip'))}
+                            >
+                                <InputNumber min={1} placeholder="3" style={{ width: '100%' }} />
+                            </Form.Item>
+                        </Col>
+                    </Row>
+                </details>
             </Form>
-            {selectedMap && (
-                <Alert
-                    type={selectedMap.validation_status?.ok ? 'info' : 'warning'}
-                    showIcon
-                    message={copy('basics.mapSummary', {
+            {selectedMap && (selectedMap.validation_status?.ok ? (
+                <details className="setup-map-info">
+                    <summary>{copy('basics.mapSummary', {
                         map: mapDisplayName(selectedMap),
                         locations: selectedMap.location_count,
                         interactions: selectedMap.interaction_count,
                         characters: selectedMap.character_count,
-                    })}
-                    description={
-                        selectedMap.validation_status?.ok
-                            ? mapManifestDescription(selectedMap)
-                            : selectedMap.validation_status?.errors?.join(' ')
-                    }
+                    })}</summary>
+                    <Text code>{mapManifestDescription(selectedMap)}</Text>
+                </details>
+            ) : (
+                <Alert
+                    type="warning"
+                    showIcon
+                    message={mapDisplayName(selectedMap)}
+                    description={selectedMap.validation_status?.errors?.join(' ')}
                     style={{ marginBottom: 16 }}
                 />
-            )}
+            ))}
             {selectedMap && selectedMap.character_count === 0 && (
                 <Alert
                     type="info"
@@ -1656,7 +1768,7 @@ export default function SetupPage() {
                     style={{ marginBottom: 16 }}
                 />
             )}
-            <Space>
+            <Space wrap className="setup-actions">
                 <Button onClick={() => setCurrentStep(1)}>{copy('basics.back')}</Button>
                 <Button
                     type="primary"
@@ -1676,75 +1788,29 @@ export default function SetupPage() {
     );
 
     const renderGenerateStep = () => (
-        <Card className="setup-card" title={<Space><RobotOutlined />{copy('generate.title')}</Space>}>
-            <div className="setup-generate-panel">
-                <div>
-                    <Title level={4}>{copy('generate.heading')}</Title>
-                    <Paragraph type="secondary">
-                        {copy('generate.description')}
-                    </Paragraph>
-                    <Space wrap>
-                        <Tag color="blue">{copy('generate.tagMap', { map: mapDisplayName(selectedMap) })}</Tag>
-                        <Tag color="green">{copy('generate.tagProfiles')}</Tag>
-                        <Tag color="purple">{copy('generate.tagCopy')}</Tag>
-                    </Space>
-                </div>
+        <Card className="setup-card" title={<Space>{copy('generate.title')}{help(copy('generate.description'))}</Space>}>
+            <h2 className="setup-preview-title">{basicsValues.title}</h2>
+            <dl className="setup-preview">
+                <div><dt>{copy('basics.mapPackage')}</dt><dd>{mapDisplayName(selectedMap)}</dd></div>
+                <div><dt>{copy('basics.agentCount')}</dt><dd>{basicsValues.agent_count}</dd></div>
+                <div><dt>{copy('basics.outputLanguage')}</dt><dd>{copy(basicsValues.language === 'zh' ? 'basics.chinese' : 'basics.english')}</dd></div>
+                <div><dt>{copy('basics.initialSteps')}</dt><dd>{basicsValues.num_steps}</dd></div>
+                <div><dt>{copy('basics.tick')}</dt><dd>{basicsValues.tick}</dd></div>
+                <div><dt>{copy('basics.startTime')}</dt><dd>{basicsValues.start_t}</dd></div>
+                <div><dt>{copy('basics.movementSpeed')}</dt><dd>{basicsValues.movement_tiles_per_second}</dd></div>
+                <div><dt>{copy('basics.minSteps')}</dt><dd>{basicsValues.movement_min_steps_per_trip}</dd></div>
+            </dl>
+            {basicsValues.background && <Paragraph className="setup-preview-background">{basicsValues.background}</Paragraph>}
+            <Space wrap className="setup-actions">
+                <Button onClick={() => setCurrentStep(2)} disabled={generating}>{copy('generate.back')}</Button>
                 <Button
-                    type="primary"
-                    size="large"
-                    icon={<ThunderboltOutlined />}
-                    loading={generating}
-                    onClick={generateDraft}
-                >
-                    {copy('generate.generate')}
-                </Button>
-            </div>
-            <Divider />
-            <Alert
-                type="info"
-                showIcon
-                message={copy('generate.previewTitle')}
-                description={(
-                    <Space direction="vertical" size={4} style={{ width: '100%' }}>
-                        <Text>{copy('generate.previewExperimentTitle', { title: basicsValues.title })}</Text>
-                        <Text>{copy('generate.previewMap', { map: mapDisplayName(selectedMap) })}</Text>
-                        <Text>
-                            {copy('generate.previewSchedule', {
-                                agents: basicsValues.agent_count,
-                                steps: basicsValues.num_steps,
-                                tick: basicsValues.tick,
-                                start: basicsValues.start_t,
-                            })}
-                        </Text>
-                        <Text>
-                            {copy('generate.previewMovement', {
-                                speed: basicsValues.movement_tiles_per_second,
-                                minSteps: basicsValues.movement_min_steps_per_trip,
-                            })}
-                        </Text>
-                        <Paragraph style={{ marginBottom: 0 }}>
-                            {copy('generate.previewBackground', { background: basicsValues.background })}
-                        </Paragraph>
-                    </Space>
-                )}
-                style={{ marginBottom: 16 }}
-            />
-            <Space>
-                <Button onClick={() => setCurrentStep(2)}>{copy('generate.back')}</Button>
-                <Button
-                    disabled={!draft && !latestDraftAvailable}
-                    onClick={async () => {
-                        if (draft) {
-                            setCurrentStep(4);
-                            return;
-                        }
-                        const loaded = await loadLatestDraft(true);
-                        if (!loaded) {
-                            messageApi.info(copy('generate.noDraft'));
-                        }
-                    }}
+                    disabled={generating || (!draft && !latestDraftAvailable)}
+                    onClick={() => void openDraft()}
                 >
                     {copy('generate.viewDraft')}
+                </Button>
+                <Button type="primary" icon={<ThunderboltOutlined />} loading={generating} onClick={generateDraft}>
+                    {copy('generate.generate')}
                 </Button>
             </Space>
         </Card>
@@ -1759,8 +1825,14 @@ export default function SetupPage() {
             );
         }
         const env = getEnvModule(draft);
+        const canUseFields = context && ['title', 'background'].every(
+            key => context[key] === undefined || typeof context[key] === 'string',
+        );
+        const updateField = (key: 'title' | 'background', value: string) => {
+            setContextInput(jsonStringify({ ...context, [key]: value }));
+        };
         return (
-            <Card className="setup-card" title={<Space><EditOutlined />{copy('edit.title')}</Space>}>
+            <Card className="setup-card" title={copy('edit.title')}>
                 {draft.warnings?.length > 0 && (
                     <Alert
                         type="warning"
@@ -1771,73 +1843,118 @@ export default function SetupPage() {
                     />
                 )}
                 <Tabs
+                    className="setup-edit-tabs"
+                    tabBarGutter={screens.md === false ? 14 : undefined}
                     items={[
                         {
                             key: 'context',
-                            label: copy('edit.contextTab'),
+                            label: copy(screens.md === false ? 'edit.shortContext' : 'edit.contextTab'),
                             children: (
-                                <Space direction="vertical" style={{ width: '100%' }}>
-                                    <Alert
-                                        type="info"
-                                        showIcon
-                                        message={copy('edit.contextNotice')}
-                                    />
-                                    <Input.TextArea
-                                        rows={16}
-                                        value={contextJsonText}
-                                        status={contextJsonError ? 'error' : undefined}
-                                        spellCheck={false}
-                                        onChange={(event) => {
-                                            setContextJsonText(event.target.value);
-                                            validateContextJsonText(event.target.value);
-                                        }}
-                                        onBlur={(event) => updateContextJson(event.target.value)}
-                                    />
-                                    {contextJsonError && (
-                                        <Alert
-                                            type="error"
-                                            showIcon
-                                            message={copy('edit.contextJsonInvalid', { error: contextJsonError })}
+                                <Space direction="vertical" size={14} style={{ width: '100%' }}>
+                                    {canUseFields && !editSource ? (
+                                        <>
+                                            <label className="setup-context-field">
+                                                {copy('basics.experimentTitle')}
+                                                <Input
+                                                    value={context.title ?? ''}
+                                                    onChange={event => updateField('title', event.target.value)}
+                                                    onBlur={saveContext}
+                                                />
+                                            </label>
+                                            <label className="setup-context-field">
+                                                {copy('edit.contextTab')}
+                                                <Input.TextArea
+                                                    autoSize={{ minRows: 4, maxRows: 12 }}
+                                                    value={context.background ?? ''}
+                                                    onChange={event => updateField('background', event.target.value)}
+                                                    onBlur={saveContext}
+                                                />
+                                            </label>
+                                        </>
+                                    ) : (
+                                        <Input.TextArea
+                                            aria-label="experiment_context.json"
+                                            rows={16}
+                                            value={contextJsonText}
+                                            status={contextJsonError ? 'error' : undefined}
+                                            aria-invalid={Boolean(contextJsonError)}
+                                            aria-describedby={contextJsonError ? 'setup-draft-error' : undefined}
+                                            spellCheck={false}
+                                            onChange={(event) => {
+                                                setEditSource(true);
+                                                setContextInput(event.target.value);
+                                            }}
+                                            onBlur={saveContext}
                                         />
                                     )}
+                                    <Space>
+                                        {canUseFields && (
+                                            <Button type="link" className="setup-source-toggle" onClick={() => setEditSource(!editSource)}>
+                                                {copy(editSource ? 'edit.showFields' : 'edit.showJson')}
+                                            </Button>
+                                        )}
+                                        {help(copy('edit.contextNotice'))}
+                                    </Space>
                                 </Space>
                             ),
                         },
                         {
                             key: 'agents',
-                            label: copy('edit.agentsTab', { count: draft.init_config.agents.length }),
+                            label: screens.md === false
+                                ? copy('edit.shortAgents')
+                                : copy('edit.agentsTab', { count: draft.init_config.agents.length }),
                             children: (
                                 <>
                                     <Space wrap style={{ marginBottom: 12 }}>
                                         <Button type="primary" icon={<UserAddOutlined />} onClick={() => openAgentModal()}>
                                             {copy('edit.addAgent')}
                                         </Button>
-                                        <Button loading={completingRoleImages} onClick={completeRoleImages}>
-                                            {copy('edit.completeRoleImages')}
-                                        </Button>
-                                        <Tag>{copy('edit.roleImageCount', {
-                                            completed: roleImageCount(draft.init_config.agents),
-                                            total: draft.init_config.agents.length,
-                                        })}</Tag>
+                                        <Popconfirm title={copy('edit.roleImageConfirm')} disabled={completingRoleImages} onConfirm={() => void completeRoleImages()}>
+                                            <Button loading={completingRoleImages}>{copy('edit.completeRoleImages')}</Button>
+                                        </Popconfirm>
+                                        <Space size={4}>
+                                            <Text type="secondary">{copy('edit.roleImageCount', {
+                                                completed: roleImageCount(draft.init_config.agents),
+                                                total: draft.init_config.agents.length,
+                                            })}</Text>
+                                            {help(copy('edit.roleImageNotice'))}
+                                        </Space>
                                     </Space>
-                                    <Alert
-                                        type="info"
-                                        showIcon
-                                        message={copy('edit.roleImageNotice')}
-                                        style={{ marginBottom: 12 }}
-                                    />
                                     <Table
                                         rowKey="agent_id"
                                         columns={agentColumns}
+                                        className="setup-agent-table"
+                                        tableLayout="fixed"
+                                        expandable={{
+                                            columnWidth: 42,
+                                            expandedRowRender: record => (
+                                                <div className="setup-agent-details">
+                                                    {screens.md === false && (
+                                                        <>
+                                                            <strong>{copy('edit.table.initialLocation')}</strong>
+                                                            {initialLocation(record)}
+                                                            <div>{copy(agentCharacterSprite(record) ? 'edit.roleImageReady' : 'edit.roleImageMissing')}</div>
+                                                        </>
+                                                    )}
+                                                    <strong>{copy('edit.table.profile')}</strong>
+                                                    <pre
+                                                        className="setup-json-preview"
+                                                        role="region"
+                                                        aria-label={`${agentName(record)} · ${copy('edit.table.profile')}`}
+                                                        tabIndex={0}
+                                                    >{jsonStringify(record.kwargs?.profile)}</pre>
+                                                </div>
+                                            ),
+                                        }}
                                         dataSource={draft.init_config.agents}
-                                        pagination={{ pageSize: 8 }}
+                                        pagination={{ pageSize: 8, hideOnSinglePage: true }}
                                     />
                                 </>
                             ),
                         },
                         {
                             key: 'env',
-                            label: copy('edit.envTab'),
+                            label: copy(screens.md === false ? 'edit.shortEnvironment' : 'edit.envTab'),
                             children: (
                                 <Row gutter={16}>
                                     <Col xs={24} lg={8}>
@@ -1879,32 +1996,22 @@ export default function SetupPage() {
                                         rows={16}
                                         value={stepsJsonText}
                                         status={stepsJsonError ? 'error' : undefined}
+                                        aria-invalid={Boolean(stepsJsonError)}
+                                        aria-describedby={stepsJsonError ? 'setup-draft-error' : undefined}
                                         spellCheck={false}
-                                        onChange={(event) => {
-                                            setStepsJsonText(event.target.value);
-                                            validateStepsJsonText(event.target.value);
-                                        }}
-                                        onBlur={(event) => updateStepsJson(event.target.value)}
+                                        onChange={event => setStepsInput(event.target.value)}
+                                        onBlur={saveSteps}
                                     />
-                                    {stepsJsonError && (
-                                        <Alert
-                                            type="error"
-                                            showIcon
-                                            message={copy('edit.stepsJsonInvalid', { error: stepsJsonError })}
-                                            style={{ marginTop: 12 }}
-                                        />
-                                    )}
                                 </>
                             ),
                         },
                     ]}
                 />
-                <Divider />
-                <Space>
+                <Space wrap className="setup-actions">
                     <Button onClick={() => setCurrentStep(3)}>{copy('edit.backToGenerate')}</Button>
                     <Button
                         type="primary"
-                        disabled={draftJsonHasErrors}
+                        disabled={!!draftJsonError}
                         onClick={() => {
                             const next = commitDraftJsonEdits();
                             if (next) {
@@ -1915,20 +2022,13 @@ export default function SetupPage() {
                         {copy('edit.confirmLaunch')}
                     </Button>
                 </Space>
-                {draftJsonHasErrors && (
-                    <Alert
-                        type="error"
-                        showIcon
-                        message={copy('edit.fixDraftJsonBeforeLaunch')}
-                        style={{ marginTop: 16 }}
-                    />
-                )}
+                {draftErrorNotice}
             </Card>
         );
     };
 
     const renderConfirmStep = () => (
-        <Card className="setup-card" title={<Space><CheckCircleOutlined />{copy('confirm.title')}</Space>}>
+        <Card className="setup-card" title={copy('confirm.title')}>
             {draft ? (
                 <>
                     <div className="setup-confirm-grid">
@@ -1945,33 +2045,23 @@ export default function SetupPage() {
                             <Paragraph copyable>{status?.workspace_path}</Paragraph>
                         </div>
                     </div>
-                    <Alert
-                        type="success"
-                        showIcon
-                        message={copy('confirm.safeCopyTitle')}
-                        description={copy('confirm.safeCopyDescription')}
-                        style={{ marginBottom: 16 }}
-                    />
-                    <Space wrap>
-                        <Button onClick={() => setCurrentStep(4)}>{copy('confirm.keepEditing')}</Button>
+                    <details className="setup-file-info">
+                        <summary>{copy('confirm.safeCopyTitle')}</summary>
+                        {copy('confirm.safeCopyDescription')}
+                    </details>
+                    <Space wrap className="setup-actions">
+                        <Button disabled={publishing || !!launchPending} onClick={() => setCurrentStep(4)}>{copy('confirm.keepEditing')}</Button>
                         <Button
                             type="primary"
                             icon={<PlayCircleOutlined />}
                             loading={publishing}
-                            disabled={draftJsonHasErrors || !!launchPending}
+                            disabled={!!draftJsonError || !!launchPending}
                             onClick={publishAndStart}
                         >
                             {copy('confirm.saveAndLaunch')}
                         </Button>
                     </Space>
-                    {draftJsonHasErrors && (
-                        <Alert
-                            type="error"
-                            showIcon
-                            message={copy('edit.fixDraftJsonBeforeLaunch')}
-                            style={{ marginTop: 16 }}
-                        />
-                    )}
+                    {draftErrorNotice}
                 </>
             ) : (
                 <Alert type="info" showIcon message={copy('confirm.noPublishableDraft')} />
@@ -1979,14 +2069,11 @@ export default function SetupPage() {
         </Card>
     );
 
-    const stepItems = [
-        { title: copy('steps.model'), icon: <ApiOutlined /> },
-        { title: copy('steps.choose'), icon: <PlayCircleOutlined /> },
-        { title: copy('steps.params'), icon: <ExperimentOutlined /> },
-        { title: copy('steps.generate'), icon: <RobotOutlined /> },
-        { title: copy('steps.edit'), icon: <EditOutlined /> },
-        { title: copy('steps.launch'), icon: <PlayCircleOutlined /> },
-    ];
+    const stepItems = ['model', 'choose', 'params', 'generate', 'edit', 'launch'].map((step, index) => ({
+        title: copy('steps.' + step),
+        disabled: !!launchPending || !!startingBuiltin || generating || publishing || (index >= 4 && !draft),
+    }));
+    const shortPath = desktop && currentStep < 2;
 
     const content = [
         renderModelStep,
@@ -2001,34 +2088,62 @@ export default function SetupPage() {
         <div className="setup-page">
             {messageContextHolder}
             {currentStep !== 2 && <Form form={basicsForm} component={false} />}
-            <div className="setup-shell">
-                <div className="setup-header">
-                    <div>
-                        <Title level={2}>{copy('header.title')}</Title>
-                        <Text type="secondary">
-                            {copy('header.subtitle')}
-                        </Text>
-                    </div>
-                    <Space wrap>
-                        <LanguageToggle />
+            <header className="setup-header">
+                <div className="setup-header-inner">
+                    <Title level={1} aria-label={copy('header.title')}>
+                        {logo && <img src={logo} width="32" height="36" alt="" />}
+                        {screens.md === false ? 'GOD' : copy('header.title')}
+                    </Title>
+                    <Space wrap size={6}>
+                        <LanguageToggle showLabel={screens.md !== false} />
                         <Button icon={<CompassOutlined />} onClick={() => navigate('/map-studio')}>
                             {copy('header.mapStudio')}
                         </Button>
-                        {status?.current_experiment?.hypothesis_id && (
+                        {!status?.setup_mode && status?.current_experiment?.hypothesis_id && (
                             <Button onClick={() => navigate(`/pixel-replay/${status.current_experiment?.hypothesis_id}/${status.current_experiment?.experiment_id || '1'}?workspace_path=${encodeURIComponent(status.current_experiment?.workspace_path || status.workspace_path)}`)}>
                                 {copy('header.openCurrent')}
                             </Button>
                         )}
-                        <Button onClick={loadStatus} loading={loadingStatus} disabled={modelBusy}>{copy('header.refreshStatus')}</Button>
+                        <Button
+                            icon={<ReloadOutlined />}
+                            aria-label={copy('header.refreshStatus')}
+                            title={copy('header.refreshStatus')}
+                            onClick={loadStatus}
+                            loading={loadingStatus}
+                            disabled={modelBusy}
+                        />
                     </Space>
                 </div>
-                <Card className="setup-step-card" variant="borderless">
-                    <Steps current={currentStep} items={stepItems} onChange={(nextStep) => { void goToStep(nextStep); }} />
-                </Card>
+            </header>
+            <main className="setup-shell">
+                <nav hidden={!!launchPending} className={shortPath ? 'setup-steps setup-steps-short' : 'setup-steps'} aria-label={copy('steps.nav')}>
+                    {screens.md === false ? (
+                        <Select
+                            aria-label={copy('steps.nav')}
+                            value={currentStep}
+                            style={{ width: '100%' }}
+                            onChange={next => void goToStep(next)}
+                            options={stepItems.map(({ title, disabled }, value) => ({
+                                value, disabled, label: [value + 1, '/', stepItems.length, title].join(' '),
+                            }))}
+                        />
+                    ) : (
+                        <Steps
+                            size="small"
+                            current={currentStep}
+                            items={shortPath ? stepItems.slice(0, 2) : stepItems}
+                            onChange={next => void goToStep(next)}
+                        />
+                    )}
+                </nav>
                 {launchPending && (
                     <LaunchNotice
                         key={launchPending.startedAt}
                         pending={launchPending}
+                        restored={launchPending === restoredPendingLaunch}
+                        name={launching ? defaultExperimentLabel(launching)
+                            : current?.hypothesis_id === launchPending.hypothesis_id ? currentName : undefined}
+                        preview={desktop && launching ? artwork(launching.image) : undefined}
                         onReady={openLiveSession}
                         onDismiss={(returnToModel) => {
                             abandonPendingLaunch();
@@ -2039,8 +2154,11 @@ export default function SetupPage() {
                         }}
                     />
                 )}
-                {content}
-            </div>
+                <div hidden={!!launchPending} className={desktop && currentStep === 0 ? 'setup-entry' : undefined}>
+                    {content}
+                    {desktop && currentStep === 0 && examples}
+                </div>
+            </main>
             {draft && agentInitialValues && (
                 <React.Suspense fallback={<Spin fullscreen />}>
                     <AgentEditorModal
@@ -2060,7 +2178,7 @@ export default function SetupPage() {
                     />
                 </React.Suspense>
             )}
-            {renderBuiltInExperimentModal()}
+            {!desktop && renderBuiltInExperimentModal()}
             <PackageImportModal
                 open={Boolean(packageImportOpen)}
                 expectedType={packageImportOpen || undefined}

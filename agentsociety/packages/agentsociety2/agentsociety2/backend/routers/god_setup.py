@@ -212,6 +212,7 @@ class StartRequestPayload(BaseModel):
 
 class StartDefaultRequest(BaseModel):
     experiment_key: str = DEFAULT_EXPERIMENT_KEY
+    expected_agent_count: int | None = Field(default=None, ge=1)
 
 
 class AgentStudioGenerateRequest(BaseModel):
@@ -2088,6 +2089,7 @@ async def setup_status() -> dict[str, Any]:
         "current_experiment": current,
         "can_resume_current": has_current,
         "setup_mode": os.environ.get("GOD_SETUP_MODE") == "1",
+        "launcher_platform": "windows" if os.name == "nt" else "posix",
         "default_experiments": default_experiments,
         "default_experiment": next(
             (item for item in default_experiments if item["key"] == DEFAULT_EXPERIMENT_KEY),
@@ -2551,6 +2553,9 @@ async def start_default_experiment(request: StartDefaultRequest | None = None) -
             status_code=404,
             detail=f"Default experiment config not found: {config_path}",
         )
+    if request and request.expected_agent_count is not None:
+        if experiment_registry.configured_agent_count(workspace, config_path) != request.expected_agent_count:
+            raise HTTPException(status_code=409, detail="Built-in roster changed. Refresh Setup before starting.")
     activation = activate_current_experiment(
         hypothesis_id=hypothesis_id,
         experiment_id=experiment_id,

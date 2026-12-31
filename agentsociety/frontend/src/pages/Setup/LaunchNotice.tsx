@@ -1,23 +1,31 @@
-import { useEffect, useState } from 'react';
-import { Alert, Button, Space, Typography } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Spin, Steps } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { fetchCustom } from '../../components/fetch';
 import { livePhase, type LaunchPhase, type PendingLaunch } from './launchProgress';
 
 type Props = {
     pending: PendingLaunch;
+    restored: boolean;
+    name?: string;
+    preview?: string;
     onReady: (result: PendingLaunch) => void;
     onDismiss: (returnToModel: boolean) => void;
 };
 
 const terminal = (phase: LaunchPhase) => ['setupFailed', 'failed', 'stopped'].includes(phase);
 
-export default function LaunchNotice({ pending, onReady, onDismiss }: Props) {
+const elapsedSeconds = (start: number) => Math.max(0, Math.floor((Date.now() - start) / 1000));
+
+export default function LaunchNotice({ pending, restored, name, preview, onReady, onDismiss }: Props) {
     const { t } = useTranslation();
-    const [phase, setPhase] = useState<LaunchPhase>('queued');
-    const [seconds, setSeconds] = useState(0);
+    const panel = useRef<HTMLElement>(null);
+    const [reportedPhase, setPhase] = useState<LaunchPhase>();
+    const phase = reportedPhase ?? (restored ? 'restarting' : 'queued');
+    const [seconds, setSeconds] = useState(() => elapsedSeconds(pending.startedAt));
 
     useEffect(() => {
+        panel.current?.focus();
         let closed = false;
         let timer: number;
         let controller: AbortController;
@@ -42,6 +50,9 @@ export default function LaunchNotice({ pending, onReady, onDismiss }: Props) {
                     if (next === 'starting') {
                         watchingSetup = false;
                         primeFirstStep = progress.prime_first_step !== false;
+                        // The live session may already be running when the browser reconnects.
+                        if (!closed) timer = window.setTimeout(check, 0);
+                        return;
                     }
                 } else if (response.ok) {
                     next = livePhase(await response.json(), primeFirstStep);
@@ -59,8 +70,9 @@ export default function LaunchNotice({ pending, onReady, onDismiss }: Props) {
                 onReady(pending);
                 return;
             }
-            setPhase(next);
-            setSeconds(Math.max(0, Math.floor((Date.now() - pending.startedAt) / 1000)));
+            // The setup API may briefly reappear while the launcher restarts the services.
+            setPhase(previous => next === 'queued' && previous === 'restarting' ? previous : next);
+            setSeconds(elapsedSeconds(pending.startedAt));
             if (!terminal(next)) timer = window.setTimeout(check, 2000);
         };
         void check();
@@ -72,27 +84,32 @@ export default function LaunchNotice({ pending, onReady, onDismiss }: Props) {
     }, [pending, onReady]);
 
     const failed = terminal(phase);
+    const stage = phase === 'queued' ? 0
+        : ['preparing', 'setupFailed', 'restarting'].includes(phase) ? 1 : 2;
+    const hint = phase === 'setupFailed' ? 'retryHelp'
+        : failed ? 'failureHelp' : seconds >= 60 ? 'slowHelp' : 'description';
+
     return (
-        <Alert
-            className="setup-launch"
-            type={failed ? 'error' : 'info'}
-            showIcon
-            message={t(`setup.launchPending.${phase}`)}
-            description={(
-                <Space direction="vertical" size={4}>
-                    <Typography.Text>
-                        {pending.hypothesis_id} / experiment_{pending.experiment_id}
-                        {' · '}{t('setup.launchPending.elapsed', { seconds })}
-                    </Typography.Text>
-                    <Typography.Text>
-                        {t(`setup.launchPending.${phase === 'setupFailed' ? 'retryHelp'
-                            : failed ? 'failureHelp' : seconds >= 60 ? 'slowHelp' : 'description'}`)}
-                    </Typography.Text>
-                    <Button size="small" onClick={() => onDismiss(failed)}>
-                        {t(failed ? 'setup.launchPending.back' : 'setup.launchPending.dismiss')}
-                    </Button>
-                </Space>
-            )}
-        />
+        <section className="setup-launch" ref={panel} tabIndex={-1} aria-labelledby="setup-launch-name">
+            {preview && <img src={preview} alt="" />}
+            <div className="setup-launch-body">
+                <h2 id="setup-launch-name">{name || pending.hypothesis_id}</h2>
+                <Steps
+                    size="small"
+                    current={stage}
+                    status={failed ? 'error' : 'process'}
+                    items={['request', 'runtime', 'session'].map(key => ({ title: t(`setup.launchPending.${key}`) }))}
+                />
+                <div className="setup-launch-state">
+                    {!failed && <Spin size="small" />}
+                    <strong role={failed ? 'alert' : 'status'}>{t(`setup.launchPending.${phase}`)}</strong>
+                    <span>{t('setup.launchPending.elapsed', { seconds })}</span>
+                </div>
+                <p>{t(`setup.launchPending.${hint}`)}</p>
+                <Button type={failed ? 'primary' : 'default'} onClick={() => onDismiss(failed)}>
+                    {t(failed ? 'setup.launchPending.back' : 'setup.launchPending.dismiss')}
+                </Button>
+            </div>
+        </section>
     );
 }
