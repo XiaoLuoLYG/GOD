@@ -4,7 +4,7 @@ const { join } = require('node:path')
 const test = require('node:test')
 const { chromium } = require('playwright-core')
 
-async function openReplay(t, profiles = []) {
+async function openReplay(t, profiles = [], retryTiles = false) {
   const { preview } = await import('vite')
   const server = await preview({
     root: join(__dirname, '..'), configFile: false, preview: { host: '127.0.0.1', port: 0 },
@@ -24,16 +24,26 @@ async function openReplay(t, profiles = []) {
     env_state_rows: { town: { row: { latest_event: ['Opening', 'Meeting', 'Closing'][step] } } },
   })
   const pending = Promise.withResolvers()
-  await page.routeWebSocket('**/ws*', () => {})
+  const requests = { tiles: 0, map: 0, sessions: 0 }
+  const socket = Promise.withResolvers()
+  await page.routeWebSocket('**/ws*', route => socket.resolve(route))
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
     const reply = json => route.fulfill({ json })
     if (path.endsWith('/map')) return reply({
       map_id: 'town', tiled_map_url: '/api/tiled', tile_size: 32, locations: [], interactions: [],
+      tilesets: retryTiles ? [{ name: 'ground', image_url: '/api/ground.png' }] : [],
     })
+    if (path.endsWith('/ground.png')) {
+      if (++requests.tiles === 1) return route.fulfill({ status: 503 })
+      return route.fulfill({ path: join(__dirname, '../public/pixel-town/characters/Maria_Lopez.png') })
+    }
+    if (path.endsWith('/tiled')) requests.map++
+    if (path.endsWith('/sessions')) requests.sessions++
     if (path.endsWith('/tiled')) return reply({
       type: 'map', orientation: 'orthogonal', width: 1, height: 1, tilewidth: 32, tileheight: 32,
-      tilesets: [], layers: [{ name: 'Collisions', type: 'tilelayer', width: 1, height: 1, data: [0] }],
+      tilesets: retryTiles ? [{ firstgid: 1, name: 'ground', tilewidth: 32, tileheight: 32, image: 'ground.png' }] : [],
+      layers: [{ name: 'Collisions', type: 'tilelayer', width: 1, height: 1, data: [0] }],
     })
     if (path.endsWith('/sessions')) return reply({ status: 'waiting', step_count: timeline.length })
     if (path.endsWith('/timeline')) return reply(timeline)
@@ -45,8 +55,85 @@ async function openReplay(t, profiles = []) {
 
   await page.goto(server.resolvedUrls.local[0] + 'pixel-replay/town/1?workspace_path=sample')
   await page.locator('.pixel-step-card').getByText('Closing').waitFor()
-  return { page, errors, pending, bundle }
+  return { page, errors, pending, bundle, requests, socket: socket.promise }
 }
+
+test('A missing tileset can be retried without restarting the experiment or losing an unsent question', { timeout: 30000 }, async t => {
+  const { page, requests, errors } = await openReplay(t, [{ id: 7, name: 'Lin' }], true)
+  const map = page.locator('.pixel-town-canvas')
+  await map.getByRole('alert').waitFor()
+  assert.equal(await map.locator('.pixel-agent-name-label').count(), 0)
+  const text = page.locator('.pixel-command-input textarea').first()
+  await text.fill('/ask @Lin #7 Hello')
+  const sessions = requests.sessions
+  await map.getByRole('button', { name: 'Try again' }).click()
+  await map.locator('.pixel-agent-name-label').waitFor()
+  assert.equal(await text.inputValue(), '/ask @Lin #7 Hello')
+  assert.deepEqual(requests, { map: 1, tiles: 2, sessions })
+  assert.deepEqual(errors, [])
+})
+
+test('Auto Run needs confirmation and can be paused immediately', { timeout: 30000 }, async t => {
+  const { page, errors } = await openReplay(t)
+  const calls = []
+  await page.route(/\/(auto|pause)(\?|$)/, route => {
+    const action = new URL(route.request().url()).pathname.split('/').pop()
+    calls.push(action)
+    return route.fulfill({ json: { status: action === 'auto' ? 'auto' : 'waiting', step_count: 3 } })
+  })
+  const run = page.getByRole('button', { name: 'Auto Run', exact: true })
+  const dialog = page.getByRole('dialog')
+  await run.click()
+  await dialog.getByText(/model charges/).waitFor()
+  await page.waitForFunction(() => document.activeElement.closest('.ant-modal-wrap'))
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(calls, [])
+  await run.click()
+  await dialog.getByRole('button', { name: 'Start running' }).click()
+  await page.getByRole('button', { name: 'Pause Run', exact: true }).click()
+  await run.waitFor()
+  assert.deepEqual(calls, ['auto', 'pause'])
+  assert.deepEqual(errors, [])
+})
+
+test('Late auto and pause responses cannot undo newer live events', { timeout: 30000 }, async t => {
+  const { page, socket, errors } = await openReplay(t)
+  const ws = await socket
+  const auto = Promise.withResolvers()
+  const pause = Promise.withResolvers()
+  await page.route(/\/auto(\?|$)/, route => auto.resolve(route))
+  await page.route(/\/pause(\?|$)/, route => pause.resolve(route))
+  const start = page.getByRole('button', { name: 'Auto Run', exact: true })
+  const stop = page.getByRole('button', { name: 'Pause Run', exact: true })
+  const status = (state, count) => ({ status: state, auto_running: state === 'auto', step_count: count })
+  await start.click()
+  await page.getByRole('button', { name: 'Start running' }).click()
+  const started = await auto.promise
+  ws.send(JSON.stringify({ type: 'step_started', status: status('auto', 4) }))
+  await page.getByText('Live run · 4 steps').waitFor()
+  await started.fulfill({ json: status('auto', 3) })
+  await stop.click()
+  const paused = await pause.promise
+  assert.equal(await page.getByText('Live run · 4 steps').count(), 1)
+  ws.send(JSON.stringify({ type: 'auto_paused', status: status('waiting', 4) }))
+  await start.waitFor()
+  await paused.fulfill({ json: status('auto', 4) })
+  await page.locator('.pixel-rail-auto-actions button:enabled').first().waitFor()
+  assert.equal(await start.isEnabled(), true)
+  assert.deepEqual(errors, [])
+})
+
+test('Play from the last recorded step restarts the replay without running a new step', { timeout: 30000 }, async t => {
+  const { page, requests, errors } = await openReplay(t)
+  const sessions = requests.sessions
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await page.locator('.pixel-step-card').getByText('Opening').waitFor()
+  await page.getByText('Pause', { exact: true }).click()
+  assert.equal(await page.locator('.pixel-replay-range').inputValue(), '0')
+  assert.equal(requests.sessions, sessions)
+  assert.deepEqual(errors, [])
+})
 
 test('Replay keeps step, time and event together while a frame is pending', { timeout: 30000 }, async t => {
   const { page, errors, pending, bundle } = await openReplay(t)
@@ -71,7 +158,7 @@ test('Replay keeps step, time and event together while a frame is pending', { ti
   assert.deepEqual(errors, [])
 })
 
-test('Replay camera controls stay tappable and the command box leaves the mobile map visible', { timeout: 30000 }, async t => {
+test('Replay camera controls stay tappable and the command box leaves the map visible', { timeout: 30000 }, async t => {
   const { page, errors } = await openReplay(t)
   const map = page.locator('.pixel-town-canvas')
   const composer = page.locator('.pixel-map-command-composer')
@@ -79,13 +166,8 @@ test('Replay camera controls stay tappable and the command box leaves the mobile
 
   const placeholder = await page.locator('.pixel-command-input textarea').first().getAttribute('placeholder')
   assert.doesNotMatch(placeholder, /@/)
-  const desktop = await map.boundingBox()
-  const overlay = await composer.boundingBox()
-  assert(overlay.x >= desktop.x && overlay.x + overlay.width <= desktop.x + desktop.width,
-    'Command box outside desktop map ' + JSON.stringify({ overlay, desktop }))
-  assert(overlay.y > desktop.y && overlay.y + overlay.height <= desktop.y + desktop.height)
-
-  for (const [width, height] of [[390, 844], [320, 568], [768, 1024]]) {
+  await page.locator('[data-map-state="ready"]').waitFor()
+  for (const [width, height] of [[1366, 768], [1280, 720], [1024, 768], [390, 844], [320, 568], [768, 1024]]) {
     await page.setViewportSize({ width, height })
     await page.getByRole('button', { name: 'New Experiment' }).hover()
     await page.clock.fastForward(600)
@@ -99,10 +181,20 @@ test('Replay camera controls stay tappable and the command box leaves the mobile
     const input = await composer.boundingBox()
     assert(input.y >= bounds.y + bounds.height, 'The command box covers the map at ' + width + 'px')
     assert(input.x >= 0 && input.x + input.width <= width)
+    if (width >= 1024) {
+      const live = await page.getByRole('tab', { name: 'Live Console', exact: true }).boundingBox()
+      const strip = await page.locator('.pixel-rail-tabs .ant-tabs-nav-wrap').boundingBox()
+      assert(live && strip && live.x + live.width <= Math.min(width, strip.x + strip.width) + 1,
+        'Live Console is clipped at ' + width + 'px')
+      assert(input.x >= bounds.x && input.x + input.width <= bounds.x + bounds.width + 1)
+      assert(input.y + input.height <= height + 1)
+    }
     assert.equal(await buttons.count(), 6)
     await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
     await page.getByRole('button', { name: 'Zoom out', exact: true }).click()
     await page.getByRole('button', { name: /Reset to fit map area/ }).click()
+    await page.clock.fastForward(600)
+    await page.getByRole('button', { name: 'New Experiment' }).hover()
     assert.match(page.url(), /pixel-replay\/town\/1/)
   }
   assert.deepEqual(errors, [])

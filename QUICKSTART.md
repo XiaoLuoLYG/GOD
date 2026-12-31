@@ -106,6 +106,8 @@ If the browser did not open automatically, open that URL. You should see the pix
 
 Pick a resident from **Ask**, type your question, and click **Send**. The reply appears in **Live Console**. To give a resident instructions, choose **Intervene**.
 
+**Play** replays recorded steps. **Run Step** advances the live experiment. Once you confirm **Auto Run**, closing the page leaves it running and can incur further model charges. Choose **Pause Run** before leaving.
+
 You can also type `/ask ` followed by `@` to pick a resident. Without a mention, GOD asks the selected resident. If nobody is selected, the question goes to everyone and may trigger multiple model calls.
 
 ## 5. Verify

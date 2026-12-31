@@ -8,6 +8,7 @@ import {
     Empty,
     message,
     Mentions,
+    Modal,
     Select,
     Space,
     Spin,
@@ -27,6 +28,7 @@ import {
     SettingOutlined,
     StepBackwardOutlined,
     StepForwardOutlined,
+    SyncOutlined,
     ThunderboltOutlined,
     UserAddOutlined,
     ZoomInOutlined,
@@ -66,6 +68,11 @@ import {
 } from './replayPure';
 import { responseDetail, syncResidents, type SyncReceipt } from './residentSync';
 import './style.css';
+
+const siteImages = import.meta.glob<string>('../../../../../docs/site/assets/logo_no_bg.png', {
+    eager: true, import: 'default', query: '?url',
+});
+const logo = Object.values(siteImages)[0];
 
 const AgentBuilderPanel = React.lazy(() => import('../AgentBuilder')
     .then(module => ({ default: module.AgentBuilderPanel })));
@@ -317,6 +324,7 @@ type WalkableMap = {
     displayName: string;
     tileSize: number;
     tiledMapUrl: string;
+    tiledData: object;
     previewUrl?: string | null;
     tilesets: ReplayMapTileset[];
     characterSprites: ReplayMapCharacter[];
@@ -1385,6 +1393,7 @@ async function loadWalkableMap(mapInfo: ReplayMapInfo, t: TFunction, language: s
         displayName: localizeMapDisplayName(mapInfo, language),
         tileSize: mapInfo.tile_size || TILE_SIZE,
         tiledMapUrl: resolveAppUrl(mapInfo.tiled_map_url),
+        tiledData: map,
         previewUrl: resolveAppUrl(mapInfo.preview_url || ''),
         tilesets: (mapInfo.tilesets || []).map((tileset) => ({
             ...tileset,
@@ -1812,16 +1821,12 @@ function PixelTownCanvas({
     stepDurationMs,
     selectedAgentId,
     onSelectAgent,
-    onOpenSetup,
-    onOpenSkills,
 }: {
     frame?: PixelFrame;
     map: WalkableMap;
     stepDurationMs: number;
     selectedAgentId?: number;
     onSelectAgent: (agentId: number) => void;
-    onOpenSetup: () => void;
-    onOpenSkills: () => void;
 }) {
     const { t, i18n } = useTranslation();
     const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1844,6 +1849,8 @@ function PixelTownCanvas({
     const [hoverState, setHoverState] = useState<AgentHoverState | undefined>();
     const [speechHoverAgentId, setSpeechHoverAgentId] = useState<number | undefined>();
     const [agentScreenPositions, setAgentScreenPositions] = useState<Record<number, AgentScreenPosition>>({});
+    const [mapState, setMapState] = useState<'loading' | 'ready' | 'failed'>('loading');
+    const [mapAttempt, setMapAttempt] = useState(0);
     const [canvasSize, setCanvasSize] = useState<CanvasSize>({ width: 0, height: 0 });
     const nameLabels = useMemo(() => {
         const anchors = (frame?.agents ?? []).flatMap(agent => {
@@ -2043,9 +2050,18 @@ function PixelTownCanvas({
             return;
         }
 
+        let active = true;
+        let missingTiles = false;
+        setMapState('loading');
         class PixelTownScene extends Phaser.Scene {
             preload() {
-                this.load.tilemapTiledJSON('smallville-map', map.tiledMapUrl);
+                this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, (file: Phaser.Loader.File) => {
+                    if (file.key === 'smallville-map' || map.tilesets.some(tileset => tileset.name === file.key)) {
+                        missingTiles = true;
+                    }
+                });
+                // Use the exact map already checked for walkable tiles, including on a texture retry.
+                this.load.tilemapTiledJSON('smallville-map', map.tiledData);
                 map.tilesets.forEach((tileset) => {
                     this.load.image(tileset.name, tileset.image_url);
                 });
@@ -2072,6 +2088,15 @@ function PixelTownCanvas({
             }
 
             create() {
+                if (!active) return;
+                if (missingTiles || !this.cache.tilemap.exists('smallville-map')) {
+                    setMapState('failed');
+                    return;
+                }
+                // The timeline can arrive before the canvas has painted its first frame.
+                this.game.events.once(Phaser.Core.Events.POST_RENDER, () => {
+                    if (active) setMapState('ready');
+                });
                 bridgeRef.current.scene = this;
                 const tilemap = this.make.tilemap({ key: 'smallville-map' });
                 const tilesets = map.tilesets
@@ -2161,6 +2186,7 @@ function PixelTownCanvas({
         });
 
         return () => {
+            active = false;
             gameRef.current?.destroy(true);
             gameRef.current = null;
             agentScreenPositionsRef.current = {};
@@ -2175,7 +2201,7 @@ function PixelTownCanvas({
             };
         };
         // Language-only updates keep this map asset. Recreating the game reloads the first frame.
-    }, [map.mapId, map.tiledMapUrl]);
+    }, [map.mapId, map.tiledMapUrl, mapAttempt]);
 
     useEffect(() => {
         const markers = bridgeRef.current.locationMarkers ?? [];
@@ -2232,7 +2258,7 @@ function PixelTownCanvas({
             }
             syncAgentScreenPositions();
             attempts += 1;
-            if (attempts >= 10 && (frameRef.current?.agents.length ?? 0) > 0) {
+            if (attempts >= 10) {
                 window.clearInterval(timer);
             }
         }, 120);
@@ -2253,11 +2279,21 @@ function PixelTownCanvas({
         return () => window.clearInterval(timer);
     }, [selectedAgentId, syncAgentScreenPositions]);
 
-    const compactToolbar = canvasSize.width < 480;
     const resetLabel = t('replay.pixel.canvas.resetFit', { map: localizeMapDisplayName(map, i18n.language) });
 
     return (
-        <div className="pixel-town-canvas" ref={containerRef}>
+        <div className="pixel-town-canvas" ref={containerRef} data-map-state={mapState} aria-busy={mapState === 'loading'}>
+            {mapState === 'loading' && (
+                <div className="pixel-map-status" role="status">
+                    <Spin /> {t('replay.pixel.canvas.loading')}
+                </div>
+            )}
+            {mapState === 'failed' && (
+                <div className="pixel-map-status" role="alert">
+                    {t('replay.pixel.canvas.failed')}
+                    <Button onClick={() => setMapAttempt(attempt => attempt + 1)}>{t('replay.pixel.error.retry')}</Button>
+                </div>
+            )}
             {map.previewUrl ? (
                 <img
                     aria-hidden="true"
@@ -2268,66 +2304,48 @@ function PixelTownCanvas({
             ) : null}
             <div className="pixel-canvas-toolbar">
                 <div className="pixel-canvas-controls">
-                    <Tooltip title={resetLabel}>
-                        <Button
-                            shape="circle"
-                            aria-label={resetLabel}
-                            icon={<AimOutlined />}
-                            onClick={() => {
-                                if (bridgeRef.current.scene) {
-                                    fitCameraToMap(bridgeRef.current.scene, bridgeRef.current);
-                                    syncAgentScreenPositions();
-                                }
-                            }}
-                        />
-                    </Tooltip>
-                    <Tooltip title={t('replay.pixel.canvas.zoomIn')}>
-                        <Button
-                            shape="circle"
-                            aria-label={t('replay.pixel.canvas.zoomIn')}
-                            icon={<ZoomInOutlined />}
-                            onClick={() => {
-                                if (bridgeRef.current.scene) {
-                                    zoomCameraAtCenter(bridgeRef.current.scene, bridgeRef.current, 0.1);
-                                    syncAgentScreenPositions();
-                                }
-                            }}
-                        />
-                    </Tooltip>
-                    <Tooltip title={t('replay.pixel.canvas.zoomOut')}>
-                        <Button
-                            shape="circle"
-                            aria-label={t('replay.pixel.canvas.zoomOut')}
-                            icon={<ZoomOutOutlined />}
-                            onClick={() => {
-                                if (bridgeRef.current.scene) {
-                                    zoomCameraAtCenter(bridgeRef.current.scene, bridgeRef.current, -0.1);
-                                    syncAgentScreenPositions();
-                                }
-                            }}
-                        />
-                    </Tooltip>
-                </div>
-                <div className="pixel-canvas-actions">
-                    <Tooltip title={compactToolbar ? null : t('replay.pixel.canvas.newExperimentTooltip')}>
-                        <Button icon={<SettingOutlined />} onClick={onOpenSetup}>
-                            {t('replay.pixel.canvas.newExperiment')}
-                        </Button>
-                    </Tooltip>
-                    <Tooltip title={compactToolbar ? null : t('replay.pixel.canvas.skillsTooltip')}>
-                        <Button icon={<ThunderboltOutlined />} onClick={onOpenSkills}>
-                            {t('replay.pixel.canvas.skills')}
-                        </Button>
-                    </Tooltip>
-                    <LanguageToggle
-                        className="pixel-canvas-language-toggle"
-                        showLabel={false}
+                    <Button
                         shape="circle"
-                        size="small"
+                        title={resetLabel}
+                        aria-label={resetLabel}
+                        icon={<AimOutlined />}
+                        disabled={mapState !== 'ready'}
+                        onClick={() => {
+                            if (bridgeRef.current.scene) {
+                                fitCameraToMap(bridgeRef.current.scene, bridgeRef.current);
+                                syncAgentScreenPositions();
+                            }
+                        }}
+                    />
+                    <Button
+                        shape="circle"
+                        title={t('replay.pixel.canvas.zoomIn')}
+                        aria-label={t('replay.pixel.canvas.zoomIn')}
+                        icon={<ZoomInOutlined />}
+                        disabled={mapState !== 'ready'}
+                        onClick={() => {
+                            if (bridgeRef.current.scene) {
+                                zoomCameraAtCenter(bridgeRef.current.scene, bridgeRef.current, 0.1);
+                                syncAgentScreenPositions();
+                            }
+                        }}
+                    />
+                    <Button
+                        shape="circle"
+                        title={t('replay.pixel.canvas.zoomOut')}
+                        aria-label={t('replay.pixel.canvas.zoomOut')}
+                        icon={<ZoomOutOutlined />}
+                        disabled={mapState !== 'ready'}
+                        onClick={() => {
+                            if (bridgeRef.current.scene) {
+                                zoomCameraAtCenter(bridgeRef.current.scene, bridgeRef.current, -0.1);
+                                syncAgentScreenPositions();
+                            }
+                        }}
                     />
                 </div>
             </div>
-            {frame?.agents.map((agent) => {
+            {mapState === 'ready' && frame?.agents.map((agent) => {
                 const position = nameLabels.get(agent.id);
                 if (!position) {
                     return null;
@@ -2347,12 +2365,12 @@ function PixelTownCanvas({
                     </div>
                 );
             })}
-            {speechHoverAgent
+            {mapState === 'ready' && speechHoverAgent
                 && speechHoverText
                 && speechHoverPosition ? (
                 <PixelAgentSpeechBubble text={speechHoverText} position={speechHoverPosition} />
             ) : null}
-            {frame?.agents.map((agent) => {
+            {mapState === 'ready' && frame?.agents.map((agent) => {
                 const position = agentScreenPositions[agent.id] ?? getFitScreenPosition(agent, map, canvasSize);
                 if (!position) {
                     return null;
@@ -2379,7 +2397,7 @@ function PixelTownCanvas({
                     />
                 );
             })}
-            {hoverState && hoveredAgent && frame && hoveredAgentSpeechItems.length === 0 && (
+            {mapState === 'ready' && hoverState && hoveredAgent && frame && hoveredAgentSpeechItems.length === 0 && (
                 <div
                     className="pixel-agent-hover-layer"
                     style={{ left: hoverState.x, top: hoverState.y }}
@@ -2946,6 +2964,7 @@ function ReplaySession({
     const [currentIndex, setCurrentIndex] = useState(0);
     const [selectedAgentId, setSelectedAgentId] = useState<number | undefined>();
     const [playing, setPlaying] = useState(false);
+    const [confirmAuto, setConfirmAuto] = useState(false);
     const [intervalMs, setIntervalMs] = useState(1000);
     const [loading, setLoading] = useState(true);
     const [stepLoading, setStepLoading] = useState(false);
@@ -3380,6 +3399,7 @@ function ReplaySession({
         if (!liveBaseUrl) {
             return;
         }
+        setPlaying(false);
         setLiveBusy(true);
         try {
             const status = await postJson<LiveStatus>(withLiveWorkspace('/run-step'), {
@@ -3400,24 +3420,27 @@ function ReplaySession({
         }
         setLiveBusy(true);
         try {
-            if (liveAuto) {
-                const status = await postJson<LiveStatus>(withLiveWorkspace('/pause'));
-                setLiveStatus(status);
-            } else {
-                const status = await postJson<LiveStatus>(withLiveWorkspace('/auto'), {
+            if (!liveAuto) setPlaying(false);
+            const status = liveAuto
+                ? await postJson<LiveStatus>(withLiveWorkspace('/pause'))
+                : await postJson<LiveStatus>(withLiveWorkspace('/auto'), {
                     enabled: true,
                     tick: liveStatus?.default_tick,
                     interval_ms: intervalMs,
                 });
-                setLiveStatus(status);
-                setFollowLatest(true);
-            }
+            // An HTTP acknowledgement can arrive after the socket reports a step or a completed pause.
+            setLiveStatus(current => {
+                if (!current || current === liveStatus) return status;
+                if (current.step_count > status.step_count) return current;
+                return current.step_count === status.step_count && status.status === 'auto' ? current : status;
+            });
+            if (!liveAuto) setFollowLatest(true);
         } catch (err) {
             messageApi.error(err instanceof Error ? err.message : String(err));
         } finally {
             setLiveBusy(false);
         }
-    }, [intervalMs, liveAuto, liveBaseUrl, liveStatus?.default_tick, messageApi, withLiveWorkspace]);
+    }, [intervalMs, liveAuto, liveBaseUrl, liveStatus, messageApi, withLiveWorkspace]);
 
     const submitLiveInteraction = useCallback(async () => {
         if (!liveWaiting || liveBusy) return;
@@ -3735,6 +3758,49 @@ function ReplaySession({
     return (
         <div className="pixel-replay-page">
             {messageContextHolder}
+            <Modal
+                centered
+                open={confirmAuto}
+                title={t('replay.pixel.topbar.autoTitle')}
+                okText={t('replay.pixel.topbar.startAuto')}
+                cancelText={t('replay.pixel.topbar.cancelAuto')}
+                onCancel={() => setConfirmAuto(false)}
+                onOk={() => {
+                    setConfirmAuto(false);
+                    if (liveWaiting && !liveAuto && !liveBusy) void toggleLiveAuto();
+                }}
+            >
+                {t('replay.pixel.topbar.autoCost')}
+            </Modal>
+            <header className="pixel-session-header">
+                <h1 aria-label={`GOD · ${localizeMapDisplayName(frame.map, currentLanguage)}`}>
+                    {logo && <img src={logo} width="30" height="34" alt="" />}
+                    <strong>GOD</strong>
+                    <span>{localizeMapDisplayName(frame.map, currentLanguage)}</span>
+                </h1>
+                <div className="pixel-canvas-actions">
+                    <Button
+                        title={t('replay.pixel.canvas.newExperimentTooltip')}
+                        icon={<SettingOutlined aria-hidden />}
+                        onClick={() => navigate('/setup')}
+                    >
+                        {t('replay.pixel.canvas.newExperiment')}
+                    </Button>
+                    <Button
+                        title={t('replay.pixel.canvas.skillsTooltip')}
+                        icon={<ThunderboltOutlined aria-hidden />}
+                        onClick={() => navigate('/skills')}
+                    >
+                        {t('replay.pixel.canvas.skills')}
+                    </Button>
+                    <LanguageToggle
+                        className="pixel-canvas-language-toggle"
+                        showLabel={false}
+                        shape="circle"
+                        size="small"
+                    />
+                </div>
+            </header>
             <PixelTownCanvas
                 key={frame.map.mapId}
                 frame={frame}
@@ -3742,32 +3808,53 @@ function ReplaySession({
                 stepDurationMs={intervalMs}
                 selectedAgentId={selectedAgentId}
                 onSelectAgent={setSelectedAgentId}
-                onOpenSetup={() => navigate('/setup')}
-                onOpenSkills={() => navigate('/skills')}
             />
 
             {commandComposer}
             <aside className="pixel-right-rail">
                 <Card className="pixel-rail-controls" variant="borderless">
                     <div className="pixel-rail-control-header">
-                        <Space size={6} wrap>
-                            <Tag color="blue">{t('replay.pixel.topbar.stepTag', { step: frame.step + 1 })}</Tag>
-                            {liveStatus && <Tag color="geekblue">{t('replay.pixel.topbar.liveSteps', { count: liveStatus.step_count })}</Tag>}
-                            <Button
-                                disabled
-                                className={`pixel-live-status-button status-${liveStatus?.status ?? 'offline'}`}
-                            >
+                        <div className="pixel-step-position">
+                            <strong>{t('replay.pixel.topbar.stepTag', { step: frame.step + 1 })}</strong>
+                            <span role="status" className={`pixel-live-status status-${liveStatus?.status ?? 'offline'}`}>
                                 {formatStatusLabel(liveStatus?.status, currentLanguage, 'offline')}
-                            </Button>
-                        </Space>
+                            </span>
+                            {liveStatus && <span>{t('replay.pixel.topbar.liveSteps', { count: liveStatus.step_count })}</span>}
+                        </div>
                         <Text type="secondary">{formatTime(frame.t ?? timeline.find(point => point.step === frame.step)?.t)}</Text>
                     </div>
                     <div className="pixel-rail-control-actions">
+                        <div className="pixel-rail-auto-actions">
+                            <Button
+                                className="pixel-run-step-button"
+                                type="primary"
+                                icon={<StepForwardOutlined aria-hidden />}
+                                loading={liveBusy && liveStatus?.status === 'running_step'}
+                                disabled={!liveWaiting || liveBusy}
+                                onClick={runLiveStep}
+                            >
+                                {t('replay.pixel.topbar.runStep')}
+                            </Button>
+                            <Button
+                                icon={liveAuto ? <PauseOutlined aria-hidden /> : <SyncOutlined aria-hidden />}
+                                disabled={liveBusy || (!liveAuto && !liveWaiting)}
+                                onClick={() => liveAuto ? void toggleLiveAuto() : setConfirmAuto(true)}
+                            >
+                                {liveAuto ? t('replay.pixel.topbar.pauseAuto') : t('replay.pixel.topbar.auto')}
+                            </Button>
+                            {stepLoading && <Spin size="small" />}
+                        </div>
                         <div className="pixel-rail-main-actions">
                             <Button
-                                icon={playing ? <PauseOutlined /> : <CaretRightOutlined />}
-                                type="primary"
-                                onClick={() => setPlaying((value) => !value)}
+                                icon={playing ? <PauseOutlined aria-hidden /> : <CaretRightOutlined aria-hidden />}
+                                disabled={timeline.length < 2}
+                                onClick={() => {
+                                    if (!playing) {
+                                        setFollowLatest(false);
+                                        if (currentIndex === timeline.length - 1) setCurrentIndex(0);
+                                    }
+                                    setPlaying(value => !value);
+                                }}
                             >
                                 {playing ? t('replay.pixel.topbar.pause') : t('replay.pixel.topbar.play')}
                             </Button>
@@ -3775,7 +3862,7 @@ function ReplaySession({
                                 <Button
                                     shape="circle"
                                     icon={<StepBackwardOutlined />}
-                                    disabled={timeline.length <= 1}
+                                    disabled={currentIndex <= 0}
                                     onClick={() => {
                                         setFollowLatest(false);
                                         setCurrentIndex((index) => Math.max(0, index - 1));
@@ -3784,33 +3871,13 @@ function ReplaySession({
                                 <Button
                                     shape="circle"
                                     icon={<StepForwardOutlined />}
-                                    disabled={timeline.length <= 1}
+                                    disabled={currentIndex >= timeline.length - 1}
                                     onClick={() => {
                                         setFollowLatest(false);
                                         setCurrentIndex((index) => Math.min(timeline.length - 1, index + 1));
                                     }}
                                 />
                             </div>
-                            <Button
-                                className="pixel-run-step-button"
-                                type="primary"
-                                icon={<StepForwardOutlined />}
-                                loading={liveBusy && liveStatus?.status === 'running_step'}
-                                disabled={!liveWaiting || liveBusy}
-                                onClick={runLiveStep}
-                            >
-                                {t('replay.pixel.topbar.runStep')}
-                            </Button>
-                        </div>
-                        <div className="pixel-rail-auto-actions">
-                            <Button
-                                icon={liveAuto ? <PauseOutlined /> : <CaretRightOutlined />}
-                                loading={liveBusy && !liveAuto}
-                                disabled={liveBusy || (!liveAuto && !liveWaiting)}
-                                onClick={toggleLiveAuto}
-                            >
-                                {liveAuto ? t('replay.pixel.topbar.pauseAuto') : t('replay.pixel.topbar.auto')}
-                            </Button>
                             <Select
                                 value={intervalMs}
                                 className="pixel-rail-speed-select"
@@ -3822,7 +3889,6 @@ function ReplaySession({
                                     { value: 250, label: '4x' },
                                 ]}
                             />
-                            {stepLoading && <Spin size="small" />}
                         </div>
                     </div>
                     <input
@@ -3831,7 +3897,7 @@ function ReplaySession({
                         min={0}
                         max={Math.max(0, timeline.length - 1)}
                         value={Math.min(currentIndex, Math.max(0, timeline.length - 1))}
-                        disabled={timeline.length === 0}
+                        disabled={timeline.length < 2}
                         onChange={(event) => {
                             setFollowLatest(false);
                             setCurrentIndex(Number(event.target.value));
@@ -3863,17 +3929,14 @@ function ReplaySession({
                                                 </Button>
                                             </div>
                                             <div className="pixel-replay-stats">
-                                                <Tag>{t('replay.pixel.overview.residents', { count: info?.agent_count ?? profiles.length })}</Tag>
-                                                <Tag>{t('replay.pixel.overview.steps', { count: info?.total_steps ?? timeline.length })}</Tag>
-                                                <Tag color="geekblue">
-                                                    {localizeMapDisplayName(frame.map, currentLanguage)}
-                                                </Tag>
+                                                <span>{t('replay.pixel.overview.residents', { count: info?.agent_count ?? profiles.length })}</span>
+                                                <span>{t('replay.pixel.overview.steps', { count: info?.total_steps ?? timeline.length })}</span>
                                                 {envSnapshot?.total_messages_sent !== undefined && (
-                                                    <Tag color="green">{t('replay.pixel.overview.messages', { count: Number(envSnapshot.total_messages_sent) || 0 })}</Tag>
+                                                    <span>{t('replay.pixel.overview.messages', { count: Number(envSnapshot.total_messages_sent) || 0 })}</span>
                                                 )}
-                                                <Tag color={communications.length > 0 ? 'blue' : undefined}>
+                                                <span>
                                                     {t('replay.pixel.overview.communications', { count: communications.length })}
-                                                </Tag>
+                                                </span>
                                                 {missingReplayTileCount > 0 && (
                                                     <Tag color="orange">{t('replay.pixel.overview.missingTiles', { count: missingReplayTileCount })}</Tag>
                                                 )}
