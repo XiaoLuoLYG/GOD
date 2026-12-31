@@ -61,6 +61,25 @@ test('Role Studio cannot write a previous cast to an unloaded or failed destinat
   assert.deepEqual(writes, [['/api/v1/experiment-configs/town/2/init', 'Bob']])
 })
 
+test('All role steps keep their controls in view on a 720p display', { timeout: 30000 }, async t => {
+  const { page, button } = await openStudio(t, route => route.fulfill({ json: { packs: [] } }))
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await button('Edit').click()
+  const dialog = page.getByRole('dialog')
+  const footer = dialog.locator('.ant-modal-footer')
+  await footer.waitFor()
+  await dialog.evaluate(async el => {
+    await Promise.all(el.getAnimations().map(animation => animation.finished))
+  })
+  const next = footer.getByRole('button', { name: 'Next', exact: true })
+  for (let step = 0; step < 6; step++) {
+    const bounds = await footer.boundingBox()
+    assert(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 721, 'footer fits at step ' + (step + 1))
+    if (step < 5) await next.click()
+  }
+  await dialog.locator('.agent-studio-review').waitFor()
+})
+
 test('Stored choices appear once and can still be customized and reviewed', { timeout: 30000 }, async t => {
   const initial = agent(1, 'Alice')
   initial.kwargs.profile = { role: 'Librarian', persona: 'Knows every shelf.' }

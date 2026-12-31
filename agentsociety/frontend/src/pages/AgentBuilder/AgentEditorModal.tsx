@@ -18,12 +18,9 @@ import {
     message,
 } from 'antd';
 import {
-    BgColorsOutlined,
-    CheckCircleOutlined,
     CheckOutlined,
     DownloadOutlined,
     EditOutlined,
-    ExperimentOutlined,
     ImportOutlined,
     PictureOutlined,
     ReloadOutlined,
@@ -169,15 +166,6 @@ const parseAgentPackAgentSelectionKey = (value?: string) => {
 const allStepKeys = ['seed', 'identity', 'appearance', 'personality', 'daily', 'review'] as const;
 type StepKey = typeof allStepKeys[number];
 type ChoiceStepKey = Exclude<StepKey, 'seed' | 'review'>;
-
-const stepIcons: Record<StepKey, React.ReactNode> = {
-    seed: <RobotOutlined />,
-    identity: <UserOutlined />,
-    appearance: <BgColorsOutlined />,
-    personality: <ExperimentOutlined />,
-    daily: <ReloadOutlined />,
-    review: <CheckCircleOutlined />,
-};
 
 const safeParseObject = (value: string, fallback: Record<string, any>) => {
     try {
@@ -1320,12 +1308,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                             alt={copy('characterAlt')}
                         />
                     ) : (
-                        <div className="agent-studio-preview-placeholder" role="img" aria-label={copy('characterAlt')}>
-                            <span className="agent-studio-preview-head" />
-                            <span className="agent-studio-preview-body-shape" />
-                            <span className="agent-studio-preview-leg left" />
-                            <span className="agent-studio-preview-leg right" />
-                        </div>
+                        <UserOutlined className="agent-studio-no-sprite" aria-hidden />
                     )}
                     <div className="agent-studio-preview-copy">
                         <Text strong>{name || copy('unnamed')}</Text>
@@ -1677,7 +1660,6 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
 
     const stepItems = stepKeys.map((key) => ({
         title: copy(`steps.${key}`),
-        icon: stepIcons[key],
     }));
 
     const stepLabel = `${currentStep + 1} / ${stepItems.length} · ${stepItems[currentStep].title}`;
@@ -1695,6 +1677,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             open={open}
             onCancel={requestClose}
             className="agent-studio-dialog"
+            centered
             keyboard={!confirmDiscard}
             width={width}
             destroyOnHidden
