@@ -104,7 +104,9 @@ http://127.0.0.1:5174/pixel-replay/god_town/1
 
 If the browser did not open automatically, open that URL. You should see the pixel town, the resident roster, step controls, and the live console.
 
-To ask one resident a question, type `/ask ` followed by `@` in the command box. Pick a resident from the list, enter your question, and check the target before sending. The reply appears in **Live Console**. Without a mention, GOD asks the selected resident. If nobody is selected, the question goes to everyone and may trigger multiple model calls.
+Pick a resident from **Ask**, type your question, and click **Send**. The reply appears in **Live Console**. To give a resident instructions, choose **Intervene**.
+
+You can also type `/ask ` followed by `@` to pick a resident. Without a mention, GOD asks the selected resident. If nobody is selected, the question goes to everyone and may trigger multiple model calls.
 
 ## 5. Verify
 

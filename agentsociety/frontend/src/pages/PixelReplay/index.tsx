@@ -19,8 +19,10 @@ import {
 import {
     AimOutlined,
     CaretRightOutlined,
+    CloseOutlined,
     DownloadOutlined,
     PauseOutlined,
+    QuestionCircleOutlined,
     SendOutlined,
     SettingOutlined,
     StepBackwardOutlined,
@@ -53,6 +55,7 @@ import {
     AGENT_NAME_LABEL_HEIGHT,
     AGENT_NAME_LABEL_WIDTH,
     displayStoredReplayText,
+    residentReply,
     getMapZoomBounds,
     placeAgentLabels,
     shouldShowInitialReplayLoader,
@@ -281,6 +284,8 @@ type LiveInteraction = {
     id: string;
     type: LiveCommandMode;
     prompt: string;
+    command?: string;
+    agentId?: number;
     result?: string;
     artifactName?: string;
     targetLabel?: string;
@@ -2948,6 +2953,9 @@ function ReplaySession({
     const [liveStatus, setLiveStatus] = useState<LiveStatus | undefined>();
     const [liveBusy, setLiveBusy] = useState(false);
     const [livePrompt, setLivePrompt] = useState('');
+    const commandInput = useRef<React.ComponentRef<typeof Mentions>>(null);
+    const firstPicker = useRef<HTMLSelectElement>(null);
+    const [recipient, setRecipient] = useState<{ mode: LiveCommandMode; target: AskTarget } | null>(null);
     const [liveCompletionPrefix, setLiveCompletionPrefix] = useState<'/' | '@'>('/');
     const [liveInteractions, setLiveInteractions] = useState<LiveInteraction[]>([]);
     const [railTab, setRailTab] = useState('summary');
@@ -3335,17 +3343,26 @@ function ReplaySession({
         return parsed.ok && parsed.target.type === 'agent' && parsed.target.agent_id === id ? example : hint;
     }, [fallbackCommandTarget, liveTargetMentions, profiles, selectedAgentId, t]);
 
-    const liveCommandParseResult = useMemo(() => (
-        parseLiveCommandInput(livePrompt, liveTargetMentions, profiles, fallbackCommandTarget)
-    ), [fallbackCommandTarget, livePrompt, liveTargetMentions, profiles]);
+    const choosingTarget = !recipient && !livePrompt.trimStart().startsWith('/');
+    const liveCommandParseResult = useMemo<LiveCommandParseResult>(() => {
+        if (!recipient) return parseLiveCommandInput(livePrompt, liveTargetMentions, profiles, fallbackCommandTarget);
+        // A name or @mention inside a question must not redirect an explicitly selected recipient.
+        const { mode, target } = recipient;
+        if (target.type === 'agent' && !profiles.some(profile => profile.id === target.agent_id)) {
+            return { ok: false, errorKey: 'unknownTarget', errorValues: { target: target.agent_id } };
+        }
+        const prompt = livePrompt.trim();
+        return prompt ? { ok: true, mode, target, prompt } : { ok: false, errorKey: 'bodyRequired' };
+    }, [recipient, fallbackCommandTarget, livePrompt, liveTargetMentions, profiles]);
 
-    const liveCommandError = livePrompt.trim() === ''
+    const liveCommandError = choosingTarget || (liveCommandParseResult.ok === false && liveCommandParseResult.errorKey === 'bodyRequired')
         ? undefined
         : formatLiveCommandError(liveCommandParseResult, t);
 
-    const liveCommandTargetLabel = liveCommandParseResult.ok
-        ? describeInteractionTarget(liveCommandParseResult.target, profiles, liveCommandParseResult.mode, t, currentLanguage)
-        : describeTargetSubject(fallbackCommandTarget, profiles, t, currentLanguage);
+    const destination = recipient ?? (liveCommandParseResult.ok ? liveCommandParseResult : null);
+    const liveCommandTargetLabel = destination
+        ? describeInteractionTarget(destination.target, profiles, destination.mode, t, currentLanguage)
+        : t('replay.pixel.command.title');
 
     const liveCommandOptions = useMemo(() => (
         liveCompletionPrefix === '/'
@@ -3403,12 +3420,13 @@ function ReplaySession({
     }, [intervalMs, liveAuto, liveBaseUrl, liveStatus?.default_tick, messageApi, withLiveWorkspace]);
 
     const submitLiveInteraction = useCallback(async () => {
-        const parsedCommand = parseLiveCommandInput(
-            livePrompt,
-            liveTargetMentions,
-            profiles,
-            fallbackCommandTarget,
-        );
+        if (!liveWaiting || liveBusy) return;
+        if (choosingTarget) {
+            firstPicker.current?.focus();
+            messageApi.info(t('replay.pixel.command.chooseTarget'));
+            return;
+        }
+        const parsedCommand = liveCommandParseResult;
         if (!liveBaseUrl || !parsedCommand.ok) {
             const errorMessage = formatLiveCommandError(parsedCommand, t);
             if (errorMessage) {
@@ -3419,13 +3437,17 @@ function ReplaySession({
         const pending: LiveInteraction = {
             id: `${Date.now()}`,
             type: parsedCommand.mode,
-            prompt: livePrompt.trim(),
-            targetLabel: describeInteractionTarget(parsedCommand.target, profiles, parsedCommand.mode, t, currentLanguage),
+            prompt: parsedCommand.prompt,
+            command: recipient ? undefined : livePrompt.trim(),
+            agentId: parsedCommand.mode === 'ask' && parsedCommand.target.type === 'agent'
+                ? parsedCommand.target.agent_id : undefined,
+            targetLabel: liveCommandTargetLabel,
         };
         setLiveInteractions((items) => [...items, pending]);
         setRailTab('live');
         tabsRef.current?.scrollIntoView({ block: 'nearest' });
         setLivePrompt('');
+        setRecipient(null);
         setLiveBusy(true);
         try {
             const response = await postJson<{
@@ -3472,7 +3494,7 @@ function ReplaySession({
                 }
                 return next;
             });
-            messageApi.success(response.artifact_name ? t('replay.pixel.live.resultSaved', { name: response.artifact_name }) : t('replay.pixel.live.commandDone'));
+            if (response.artifact_name) messageApi.success(t('replay.pixel.live.resultSaved'));
         } catch (err) {
             const errorMessage = err instanceof Error ? err.message : String(err);
             setLiveInteractions((items) => items.map((item) => (
@@ -3491,7 +3513,8 @@ function ReplaySession({
         } finally {
             setLiveBusy(false);
         }
-    }, [currentLanguage, fallbackCommandTarget, liveBaseUrl, livePrompt, liveTargetMentions, messageApi, profiles, t, withLiveWorkspace]);
+    }, [choosingTarget, currentLanguage, liveBaseUrl, liveBusy, liveCommandParseResult, liveCommandTargetLabel,
+        livePrompt, liveWaiting, messageApi, recipient, t, withLiveWorkspace]);
 
     const frame = useMemo(() => {
         if (!walkableMap) {
@@ -3542,11 +3565,19 @@ function ReplaySession({
         && !liveBusy
         && liveCommandParseResult.ok;
 
-    const liveCommandMode = liveCommandParseResult.ok ? liveCommandParseResult.mode : undefined;
+    const chooseRecipient = (mode: LiveCommandMode, mention: LiveTargetMention) => {
+        setRecipient({ mode, target: mention.target });
+        window.requestAnimationFrame(() => commandInput.current?.focus());
+    };
+
+    const clearRecipient = () => {
+        setRecipient(null);
+        window.requestAnimationFrame(() => (firstPicker.current ?? commandInput.current)?.focus());
+    };
 
     const handleLiveCommandKeyDown = useCallback((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
         event.stopPropagation();
-        if (event.key === 'Tab' && !event.shiftKey) {
+        if (!recipient && event.key === 'Tab' && !event.shiftKey) {
             const completion = completeLivePromptAtCursor(
                 event.currentTarget.value,
                 event.currentTarget.selectionStart ?? event.currentTarget.value.length,
@@ -3563,12 +3594,12 @@ function ReplaySession({
                 return;
             }
         }
-        if (event.key !== 'Enter' || event.shiftKey) {
+        if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) {
             return;
         }
         event.preventDefault();
         submitLiveInteraction();
-    }, [liveTargetMentions, submitLiveInteraction]);
+    }, [recipient, liveTargetMentions, submitLiveInteraction]);
 
     const commandComposer = (
         <div
@@ -3578,33 +3609,72 @@ function ReplaySession({
             onWheel={(event) => event.stopPropagation()}
         >
             <div className="pixel-command-header">
-                <Space size={6} wrap>
-                    <Text strong>{t('replay.pixel.command.title')}</Text>
-                    {liveCommandMode && (
-                        <Tag color={liveCommandMode === 'ask' ? 'blue' : 'orange'}>
-                            {liveCommandMode === 'ask' ? t('replay.pixel.live.ask') : t('replay.pixel.live.intervene')}
-                        </Tag>
+                {!liveWaiting ? (
+                    <Text>{t('replay.pixel.live.status', { status: formatStatusLabel(liveStatus?.status, currentLanguage, 'offline') })}</Text>
+                ) : choosingTarget ? (
+                    <div className="pixel-command-pickers">
+                        {(['ask', 'intervene'] as const).map(mode => (
+                            <select
+                                key={mode}
+                                ref={mode === 'ask' ? firstPicker : undefined}
+                                aria-label={t(`replay.pixel.command.${mode}Target`)}
+                                disabled={liveBusy}
+                                value=""
+                                onChange={event => chooseRecipient(mode, liveTargetMentions[Number(event.target.value)])}
+                            >
+                                <option value="" disabled>{t(`replay.pixel.live.${mode}`)}</option>
+                                {liveTargetMentions.map((mention, index) => (
+                                    <option key={index} value={index}>
+                                        {mention.target.type === 'all_agents'
+                                            ? t('replay.pixel.target.allResidents', { count: profiles.length })
+                                            : mention.value}
+                                    </option>
+                                ))}
+                            </select>
+                        ))}
+                    </div>
+                ) : (
+                    <Space size={4}>
+                        <Text strong>{liveCommandTargetLabel}</Text>
+                        {recipient && (
+                            <Button
+                                type="text"
+                                icon={<CloseOutlined />}
+                                aria-label={t('replay.pixel.command.changeTarget')}
+                                onClick={clearRecipient}
+                            />
+                        )}
+                    </Space>
+                )}
+                <Tooltip
+                    trigger={['hover', 'focus', 'click']}
+                    title={(
+                        <Space direction="vertical" size={6}>
+                            {!recipient && <span>{t('replay.pixel.command.defaultTargetHint')}</span>}
+                            <span>{t('replay.pixel.command.hint')}</span>
+                        </Space>
                     )}
-                    <Tag>{liveCommandTargetLabel}</Tag>
-                </Space>
-                <Text type="secondary">
-                    {liveWaiting
-                        ? t('replay.pixel.command.hint')
-                        : t('replay.pixel.live.status', { status: formatStatusLabel(liveStatus?.status, currentLanguage, 'offline') })}
-                </Text>
+                >
+                    <Button
+                        type="text"
+                        icon={<QuestionCircleOutlined />}
+                        aria-label={t('replay.pixel.command.help')}
+                    />
+                </Tooltip>
             </div>
             <div className="pixel-command-row">
                 <Mentions
+                    ref={commandInput}
                     className="pixel-command-input"
-                    aria-label={t('replay.pixel.command.title')}
+                    aria-label={liveCommandTargetLabel}
                     value={livePrompt}
                     onChange={setLivePrompt}
                     onKeyDown={handleLiveCommandKeyDown}
                     onSearch={(_text, prefix) => setLiveCompletionPrefix(prefix === '/' ? '/' : '@')}
                     disabled={!liveWaiting || liveBusy}
                     rows={2}
-                    prefix={['/', '@']}
-                    placeholder={commandExample}
+                    prefix={recipient ? [] : ['/', '@']}
+                    placeholder={recipient ? t(`replay.pixel.live.${recipient.mode}Placeholder`) : commandExample}
                     status={liveCommandError ? 'error' : undefined}
                     options={liveCommandOptions}
                 />
@@ -3619,11 +3689,7 @@ function ReplaySession({
                     {t('replay.pixel.live.send')}
                 </Button>
             </div>
-            <div className="pixel-command-footer">
-                <Text type={liveCommandError ? 'danger' : 'secondary'}>
-                    {liveCommandError ?? t('replay.pixel.command.defaultTargetHint')}
-                </Text>
-            </div>
+            {liveCommandError && <Text type="danger" role="alert">{liveCommandError}</Text>}
         </div>
     );
 
@@ -4003,39 +4069,31 @@ function ReplaySession({
                                 label: t('replay.pixel.rail.live'),
                                 children: (
                                     <div className="pixel-rail-pane pixel-live-pane">
-                                        <div className="pixel-live-console-header">
-                                            <Space size={8} wrap>
-                                                <Text strong>{t('replay.pixel.live.title')}</Text>
-                                                {livePrompt.trim() && <Tag>{liveCommandTargetLabel}</Tag>}
-                                            </Space>
-                                            <Text type="secondary">
-                                                {liveWaiting
-                                                    ? t('replay.pixel.command.inputHint')
-                                                    : t('replay.pixel.live.status', { status: formatStatusLabel(liveStatus?.status, currentLanguage, 'offline') })}
-                                            </Text>
-                                        </div>
                                         <div className="pixel-live-result-stream">
                                             {liveInteractions.length === 0 ? (
                                                 <div className="pixel-live-empty">
                                                     <Text type="secondary">{t('replay.pixel.live.empty')}</Text>
                                                 </div>
-                                            ) : liveInteractions.slice().reverse().slice(0, 8).map((item) => (
-                                                <div className="pixel-live-result-card" key={item.id}>
-                                                    <div className="pixel-communication-meta">
-                                                        <Space size={6} wrap>
-                                                            <Tag color={item.type === 'ask' ? 'blue' : 'orange'}>
-                                                                {item.type === 'ask' ? t('replay.pixel.live.ask') : t('replay.pixel.live.intervene')}
-                                                            </Tag>
-                                                            {item.targetLabel && <Tag>{item.targetLabel}</Tag>}
-                                                        </Space>
-                                                        {item.artifactName && <Text type="secondary">{item.artifactName}</Text>}
+                                            ) : liveInteractions.slice().reverse().slice(0, 8).map((item) => {
+                                                const reply = residentReply(item.result ?? t('replay.pixel.live.waitingResult'), item.agentId);
+                                                return (
+                                                    <div className="pixel-live-result-card" key={item.id}>
+                                                        <Text className="pixel-live-target">{item.targetLabel}</Text>
+                                                        <Text strong className="pixel-live-prompt">{item.prompt}</Text>
+                                                        <Text className="pixel-live-result-text" aria-live="polite">
+                                                            {reply.text}
+                                                        </Text>
+                                                        {(item.command || item.artifactName || reply.header) && (
+                                                            <details>
+                                                                <summary>{t('replay.pixel.live.details')}</summary>
+                                                                {item.command && <div>{item.command}</div>}
+                                                                {item.artifactName && <Text code copyable>{item.artifactName}</Text>}
+                                                                {reply.header && <div>{reply.header}</div>}
+                                                            </details>
+                                                        )}
                                                     </div>
-                                                    <Text strong className="pixel-live-prompt">{item.prompt}</Text>
-                                                    <Text className="pixel-live-result-text" aria-live="polite">
-                                                        {item.result ?? t('replay.pixel.live.waitingResult')}
-                                                    </Text>
-                                                </div>
-                                            ))}
+                                                );
+                                            })}
                                         </div>
                                     </div>
                                 ),
