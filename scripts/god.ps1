@@ -1352,23 +1352,28 @@ function Wait-ForStartRequest {
   $nextNotice = (Get-Date).AddSeconds(30)
   $pidFiles = @($script:FrontendPidFile, $script:BackendPidFile)
   $setupPids = @(Get-Content -LiteralPath $pidFiles -ErrorAction SilentlyContinue)
-  while ($setupPids.Count -eq 2) {
+  function Test-SetupServicesMatch {
     $recordedPids = @(Get-Content -LiteralPath $pidFiles -ErrorAction SilentlyContinue)
-    if (($setupPids -join ",") -ne ($recordedPids -join ",")) {
-      break
-    }
+    return $setupPids.Count -eq 2 -and ($setupPids -join ",") -eq ($recordedPids -join ",")
+  }
+  while (Test-SetupServicesMatch) {
     if (Test-Path $script:StartRequestFile) {
       Receive-StartRequest
-      # Keep Setup running during downloads so it can offer a retry on failure.
+      $setupError = $null
       if ((Get-EnvValue "GOD_SKIP_SETUP" "0") -ne "1" -and (Test-ExperimentRequiresRuntime)) {
         try {
           Install-RuntimeDependencies
         } catch {
-          Move-Item -LiteralPath "$($script:StartRequestFile).consumed" -Destination "$($script:StartRequestFile).failed" -Force
-          Write-GodDiagnostic $_.Exception.Message
-          Write-GodLog "Runtime setup failed. Retry or choose another backend in the setup wizard."
-          continue
+          $setupError = $_.Exception
         }
+      }
+      # A slow install can outlive stop or a new wizard. Leave its request and services alone.
+      if (-not (Test-SetupServicesMatch)) { break }
+      if ($setupError) {
+        Move-Item -LiteralPath "$($script:StartRequestFile).consumed" -Destination "$($script:StartRequestFile).failed" -Force
+        Write-GodDiagnostic $setupError.Message
+        Write-GodLog "Runtime setup failed. Retry or choose another backend in the setup wizard."
+        continue
       }
       return
     }

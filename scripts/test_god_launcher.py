@@ -83,6 +83,60 @@ def check_optional_runtime(root: Path, fixture: Path) -> None:
     subprocess.run([*command, "setup"], env=env, cwd=fixture, check=True, timeout=90)
     assert Path(marker.read_text(encoding="utf8")).resolve() == (fixture / ".custom").resolve()
     assert (runtime / ".custom").exists(), "explicit Jiuwen setup did not install its runtime"
+    check_setup_handoff(fixture, env)
+
+
+def check_setup_handoff(fixture: Path, env: dict) -> None:
+    # Simulate a stop or a replacement wizard while the optional installer has control.
+    state = fixture / ".god"
+    request = state / "run/start-request.json"
+    consumed = request.with_suffix(".json.consumed")
+    failed = request.with_suffix(".json.failed")
+    frontend = state / "pids/frontend.pid"
+    backend = state / "pids/backend.pid"
+    installer = fixture / "scripts/god_runtime.py"
+    original = installer.read_bytes()
+    wait = (["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             r". .\scripts\god.ps1 help *> $null; Wait-ForStartRequest"] if os.name == "nt" else
+            ["bash", "-c", "source ./scripts/god.sh help >/dev/null; wait_for_start_request"])
+    try:
+        installer.write_text("""\
+import os
+from pathlib import Path
+state = Path(__file__).resolve().parents[1] / ".god"
+scenario = os.environ["HANDOFF_CASE"]
+if scenario == "stop":
+    (state / "pids/frontend.pid").unlink()
+elif scenario.startswith("replace"):
+    (state / "pids/backend.pid").write_text("303")
+    (state / "run/start-request.json.consumed").write_text("newer request")
+    if scenario == "replace-fail":
+        raise SystemExit(1)
+elif scenario == "retry" and not (state / "run/start-request.json.failed").exists():
+    (state / "run/start-request.json").write_text('{"hypothesis_id":"god_town"}')
+    raise SystemExit(1)
+""", encoding="utf-8")
+        for case in ("success", "retry", "stop", "replace", "replace-fail"):
+            frontend.write_text("101")
+            backend.write_text("202")
+            failed.unlink(missing_ok=True)
+            request.write_text('{"hypothesis_id":"god_town"}')
+            result = subprocess.run(wait, cwd=fixture, env=dict(env, HANDOFF_CASE=case),
+                                    capture_output=True, text=True, timeout=30)
+            assert not request.exists(), (case, result.stderr)
+            if case in ("success", "retry"):
+                assert result.returncode == 0, (case, result.stderr)
+            else:
+                assert result.returncode != 0, f"{case}: stale wizard continued startup"
+                assert "Setup services stopped or restarted" in result.stderr, result.stderr
+            assert failed.exists() == (case == "retry"), case
+            if case.startswith("replace"):
+                assert consumed.read_text() == "newer request"
+            print("setup handoff:", case, "ok")
+    finally:
+        installer.write_bytes(original)
+        for path in (frontend, backend, request, consumed, failed):
+            path.unlink(missing_ok=True)
 
 
 def main() -> None:
