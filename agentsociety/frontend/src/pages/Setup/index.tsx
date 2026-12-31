@@ -1163,7 +1163,6 @@ export default function SetupPage() {
             width: 260,
             render: (_, record) => (
                 <Select
-                    aria-label={`${copy('edit.table.initialLocation')} #${record.agent_id}`}
                     value={getEnvModule(draft!).kwargs.initial_locations?.[String(record.agent_id)]}
                     options={locationOptions}
                     style={{ width: '100%' }}
@@ -1220,7 +1219,6 @@ export default function SetupPage() {
     const renderModelStep = () => (
         <Card className="setup-card" title={<Space><ApiOutlined />{copy('model.title')}</Space>}>
             <Alert
-                className="setup-model-notice"
                 type="info"
                 showIcon
                 message={copy('model.notice')}
@@ -1242,7 +1240,6 @@ export default function SetupPage() {
             />
             <Form form={modelForm} layout="vertical" disabled={modelBusy} onValuesChange={() => setConnectionResult(null)}>
                 <Form.Item
-                    className="setup-runtime-choice"
                     name="GOD_AGENT_BACKEND"
                     label={copy('model.residentRuntime')}
                     initialValue="jiuwenclaw"
@@ -1788,7 +1785,6 @@ export default function SetupPage() {
                                     />
                                     <Input.TextArea
                                         rows={16}
-                                        aria-label={copy('edit.contextTab')}
                                         value={contextJsonText}
                                         status={contextJsonError ? 'error' : undefined}
                                         spellCheck={false}

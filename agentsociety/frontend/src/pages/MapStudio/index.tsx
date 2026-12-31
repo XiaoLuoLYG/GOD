@@ -171,7 +171,8 @@ export default function MapStudioPage() {
     const [imageConfigLoading, setImageConfigLoading] = useState(true);
     const [imageConfig, setImageConfig] = useState(emptyImageConfig);
     const [defaultImageModel, setDefaultImageModel] = useState('');
-    const [imageConfigStatus, setImageConfigStatus] = useState({ configured: false, value: '' });
+    const [imageConfigStatus, setImageConfigStatus] = useState<RedactedConfigValue>();
+    const usesPlaceholder = imageConfigStatus?.configured === false && !imageConfig.image_api_key.trim();
     const [imageConfigExpanded, setImageConfigExpanded] = useState(false);
     const [generationError, setGenerationError] = useState('');
     const [published, setPublished] = useState<PublishResponse | null>(null);
@@ -222,13 +223,10 @@ export default function MapStudioPage() {
         const apiKey = config.IMAGE_GEN_API_KEY;
         setDefaultImageModel(status.image_model_default || '');
         const saved = updateImageConfig(config, emptyImageConfig, emptyImageConfig);
-        if (syncVisibleFields && (!apiKey?.configured || isRetiredOpenAIModel(saved))) {
+        if (syncVisibleFields && isRetiredOpenAIModel(saved)) {
             setImageConfigExpanded(true);
         }
-        setImageConfigStatus({
-            configured: Boolean(apiKey?.configured),
-            value: apiKey?.value || '',
-        });
+        setImageConfigStatus(apiKey);
         if (!syncVisibleFields) return;
         setImageConfig((current) => updateImageConfig(config, imageConfig, current));
     };
@@ -239,6 +237,7 @@ export default function MapStudioPage() {
             const status = await fetchJson<SetupStatus>('/api/v1/god/setup/status');
             applyImageStatus(status, syncVisibleFields);
         } catch (error) {
+            setImageConfigStatus(undefined);
             messageApi.warning(toErrorText(error));
         } finally {
             setImageConfigLoading(false);
@@ -270,7 +269,7 @@ export default function MapStudioPage() {
     };
 
     const saveImageConfig = async () => {
-        if (!imageConfig.image_api_key.trim() && !imageConfigStatus.configured) {
+        if (!imageConfig.image_api_key.trim() && !imageConfigStatus?.configured) {
             messageApi.warning(copy('imageConfig.keyRequiredToSave'));
             return;
         }
@@ -691,14 +690,11 @@ export default function MapStudioPage() {
     return (
         <div className="map-studio-page">
             {messageContextHolder}
-            <div className="map-studio-shell">
+            <div className={draft ? 'map-studio-shell' : 'map-studio-shell map-studio-start'}>
                 <div className="map-studio-header">
-                    <div>
-                        <Title level={2}>{copy('header.title')}</Title>
-                        <Text type="secondary">{copy('header.subtitle')}</Text>
-                    </div>
+                    <Title level={2}>{copy('header.title')}</Title>
                     <Space wrap>
-                        <LanguageToggle />
+                        <LanguageToggle showLabel={false} />
                         <Button icon={<PlayCircleOutlined />} onClick={() => navigate('/setup')}>
                             {copy('header.back')}
                         </Button>
@@ -706,7 +702,7 @@ export default function MapStudioPage() {
                 </div>
 
                 <div className="map-studio-layout">
-                    <div className="map-studio-canvas-panel">
+                    <div className="map-studio-canvas-panel" hidden={!draft}>
                         <Card
                             className="map-studio-card"
                             title={<Space><CompassOutlined />{copy('canvas.title')}</Space>}
@@ -716,7 +712,7 @@ export default function MapStudioPage() {
                                 </Tag>
                             )}
                         >
-                            {draft ? (
+                            {draft && (
                                 <div
                                     className="map-studio-canvas"
                                     data-brush={brushMode}
@@ -790,17 +786,12 @@ export default function MapStudioPage() {
                                         </button>
                                     ))}
                                 </div>
-                            ) : (
-                                <div className="map-studio-empty">
-                                    <RocketOutlined />
-                                    <Text type="secondary">{copy('canvas.empty')}</Text>
-                                </div>
                             )}
                         </Card>
                     </div>
 
                     <div className="map-studio-side">
-                        <Card className="map-studio-card" title={<Space><RocketOutlined />{copy('generate.title')}</Space>}>
+                        <Card className="map-studio-card" title={draft && <Space><RocketOutlined />{copy('generate.title')}</Space>}>
                             <Form layout="vertical">
                                 <Form.Item label={copy('generate.worldPrompt')} htmlFor={`${fieldPrefix}-prompt`}>
                                     <Input.TextArea
@@ -823,7 +814,7 @@ export default function MapStudioPage() {
                                 <details
                                     className="map-studio-image-config"
                                     data-testid="map-image-config"
-                                    open={imageConfigExpanded || (!imageConfigLoading && !imageConfigStatus.configured)}
+                                    open={imageConfigExpanded}
                                     onToggle={(event) => setImageConfigExpanded(event.currentTarget.open)}
                                 >
                                     <summary className="map-studio-image-config-summary">
@@ -831,32 +822,18 @@ export default function MapStudioPage() {
                                             <KeyOutlined />
                                             <Text strong>{copy('imageConfig.title')}</Text>
                                         </Space>
-                                        {imageConfigLoading ? (
-                                            <Tag>{copy('imageConfig.checking')}</Tag>
-                                        ) : imageConfigStatus.configured ? (
-                                            <Tag color="green">{copy('imageConfig.configured', { value: imageConfigStatus.value })}</Tag>
-                                        ) : (
-                                            <Tag color="orange">{copy('imageConfig.notConfigured')}</Tag>
-                                        )}
+                                        <span className="map-studio-image-status">
+                                            {copy(imageConfigLoading ? 'imageConfig.checking' : usesPlaceholder ? 'imageConfig.local' : 'imageConfig.mayCharge')}
+                                        </span>
                                     </summary>
                                     <div className="map-studio-image-config-body">
-                                        <Alert
-                                            className="map-studio-status-alert"
-                                            type={imageConfigStatus.configured ? 'success' : 'warning'}
-                                            showIcon
-                                            message={
-                                                imageConfigStatus.configured
-                                                    ? copy('imageConfig.readyMessage')
-                                                    : copy('imageConfig.missingMessage')
-                                            }
-                                            description={
-                                                imageConfigStatus.configured
-                                                    ? copy('imageConfig.readyDescription')
-                                                    : copy('imageConfig.missingDescription')
-                                            }
-                                        />
+                                        {imageConfigStatus?.configured && (
+                                            <Text type="secondary">
+                                                {copy('imageConfig.readyDescription', { value: imageConfigStatus.value })}
+                                            </Text>
+                                        )}
                                         <div className="map-studio-field-grid image-config">
-                                            <Form.Item label="IMAGE_GEN_PROVIDER" htmlFor={`${fieldPrefix}-provider`}>
+                                            <Form.Item label={<span title="IMAGE_GEN_PROVIDER">{t('mapStudio.imageConfig.provider')}</span>} htmlFor={`${fieldPrefix}-provider`}>
                                                 <Select
                                                     id={`${fieldPrefix}-provider`}
                                                     value={imageConfig.image_provider}
@@ -864,7 +841,7 @@ export default function MapStudioPage() {
                                                     options={[{ value: 'openai', label: 'openai' }]}
                                                 />
                                             </Form.Item>
-                                            <Form.Item label="IMAGE_GEN_API_BASE" htmlFor={`${fieldPrefix}-api-base`}>
+                                            <Form.Item label={<span title="IMAGE_GEN_API_BASE">{t('mapStudio.imageConfig.base')}</span>} htmlFor={`${fieldPrefix}-api-base`}>
                                                 <Input
                                                     id={`${fieldPrefix}-api-base`}
                                                     value={imageConfig.image_api_base}
@@ -876,32 +853,31 @@ export default function MapStudioPage() {
                                                 defaultModel={defaultImageModel}
                                                 onChange={(image_model) => setImageConfig((current) => ({ ...current, image_model }))}
                                             />
-                                            <Form.Item label="IMAGE_GEN_API_KEY" htmlFor={`${fieldPrefix}-api-key`}>
+                                            <Form.Item label={<span title="IMAGE_GEN_API_KEY">{t('mapStudio.imageConfig.key')}</span>} htmlFor={`${fieldPrefix}-api-key`}>
                                                 <Input.Password
                                                     id={`${fieldPrefix}-api-key`}
                                                     value={imageConfig.image_api_key}
                                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_key: event.target.value }))}
-                                                    placeholder={imageConfigStatus.configured ? copy('imageConfig.keepExistingKey') : copy('imageConfig.apiKeyPlaceholder')}
+                                                    placeholder={imageConfigStatus?.configured ? copy('imageConfig.keepExistingKey') : copy('imageConfig.apiKeyPlaceholder')}
                                                     autoComplete="off"
                                                 />
                                             </Form.Item>
                                         </div>
-                                        <Space wrap>
-                                            <Button icon={<SaveOutlined />} loading={imageConfigSaving} onClick={saveImageConfig}>
-                                                {copy('imageConfig.save')}
-                                            </Button>
-                                            <Text type="secondary">{copy('imageConfig.localEnvNote')}</Text>
-                                        </Space>
+                                        <Button icon={<SaveOutlined />} loading={imageConfigSaving} onClick={saveImageConfig}>
+                                            {copy('imageConfig.save')}
+                                        </Button>
                                     </div>
                                 </details>
                             </Form>
                             <Space wrap className="map-studio-actions">
-                                <Button type="primary" icon={<RocketOutlined />} disabled={dirty || saving || publishing} loading={generating} onClick={submitDraft}>
+                                <Button type="primary" icon={<RocketOutlined />} disabled={imageConfigLoading || dirty || saving || publishing} loading={generating} onClick={submitDraft}>
                                     {copy('generate.generateMap')}
                                 </Button>
-                                <Button icon={<ReloadOutlined />} disabled={!draft || dirty || saving || publishing} loading={generating} onClick={regenerateImage}>
-                                    {copy('generate.regenerate')}
-                                </Button>
+                                {draft && (
+                                    <Button icon={<ReloadOutlined />} disabled={imageConfigLoading || dirty || saving || publishing} loading={generating} onClick={regenerateImage}>
+                                        {copy('generate.regenerate')}
+                                    </Button>
+                                )}
                             </Space>
                             {generationError && (
                                 <Alert
@@ -923,12 +899,6 @@ export default function MapStudioPage() {
                                 />
                             )}
                         </Card>
-
-                        {!draft && (
-                            <Card className="map-studio-card" title={<Space><EditOutlined />{copy('calibrate.title')}</Space>}>
-                                {renderCollisionHelp()}
-                            </Card>
-                        )}
 
                         {draft && (
                             <Card

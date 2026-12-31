@@ -21,7 +21,7 @@ export default function ImageModelField({ config, defaultModel, onChange }: Prop
         </>
     ) : null;
     return (
-        <Form.Item label="IMAGE_GEN_MODEL_NAME" htmlFor={fieldId} extra={upgrade}>
+        <Form.Item label={<span title="IMAGE_GEN_MODEL_NAME">{t('mapStudio.imageConfig.model')}</span>} htmlFor={fieldId} extra={upgrade}>
             <Input id={fieldId} value={config.image_model} onChange={(event) => onChange(event.target.value)} />
         </Form.Item>
     );

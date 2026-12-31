@@ -96,6 +96,7 @@ const theme: ThemeConfig = {
         },
         Button: {
             algorithm: true,
+            colorLinkHover: "#197483",
             colorBgContainer: "#fffdf8",
             controlHeight: 36,
         },

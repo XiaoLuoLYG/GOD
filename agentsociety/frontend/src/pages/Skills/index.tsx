@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
     Button, Grid, message, Modal, Space, Switch, Tag, Popconfirm,
-    Form, Input, Upload, Typography, Select, Flex, Table, Checkbox, Popover, type TableColumnsType,
+    Form, Input, Upload, Typography, Select, Flex, Table, Checkbox, type TableColumnsType,
 } from "antd";
 import { useTranslation } from "react-i18next";
 import { fetchCustom } from "../../components/fetch";
@@ -32,11 +32,14 @@ interface SkillItem {
 
 const SkillsPage = () => {
     const { t } = useTranslation();
-    const compact = Grid.useBreakpoint().xs;
+    const screens = Grid.useBreakpoint();
+    const compact = screens.xs;
+    const mode = compact ? "phone" : screens.xl === false ? "tablet" : "wide";
     const [skills, setSkills] = useState<SkillItem[]>([]);
     const [loading, setLoading] = useState(false);
     const [createOpen, setCreateOpen] = useState(false);
     const [viewOpen, setViewOpen] = useState(false);
+    const [columnsOpen, setColumnsOpen] = useState(false);
     const [viewContent, setViewContent] = useState("");
     const [viewSkillName, setViewSkillName] = useState("");
     const [createForm] = Form.useForm();
@@ -243,7 +246,7 @@ const SkillsPage = () => {
         {
             title: t("skill.columns.name"),
             dataIndex: "name",
-            width: compact ? 106 : 194,
+            width: compact ? 106 : 164,
             ellipsis: !compact,
             render: (_, record) => (
                 <Button type="link" size="small" style={{ paddingInline: 0, maxWidth: "100%", height: "auto" }}
@@ -256,6 +259,7 @@ const SkillsPage = () => {
             ),
         },
         {
+            key: "description",
             title: t("skill.columns.description"),
             dataIndex: "description",
             ellipsis: true,
@@ -277,7 +281,7 @@ const SkillsPage = () => {
         {
             title: t("skill.columns.effects"),
             dataIndex: "effects",
-            width: 220,
+            width: 152,
             render: (_, record) => (
                 <Space size={[0, 4]} wrap>
                     {(record.effects || []).map((effect) => <Tag key={effect}>{effectLabel(effect)}</Tag>)}
@@ -287,7 +291,7 @@ const SkillsPage = () => {
         {
             title: t("skill.columns.shared"),
             dataIndex: "shared",
-            width: 126,
+            width: 116,
             render: (_, record) => (
                 <Tag color={record.shared ? "cyan" : "default"}>
                     {record.shared ? t("skill.shared.common") : t("skill.shared.personal")}
@@ -302,7 +306,7 @@ const SkillsPage = () => {
         {
             title: t("skill.columns.validation"),
             dataIndex: "validation_status",
-            width: 110,
+            width: 90,
             render: (_, record) => (
                 <Tag color={validationColor(record.validation_status)}>
                     {validationLabel(record.validation_status)}
@@ -315,14 +319,18 @@ const SkillsPage = () => {
             width: 150,
             render: (_, record) => (
                 record.script
-                    ? <Tag color="purple">{record.script}</Tag>
+                    ? <Tag color="purple" title={record.script}
+                        style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", verticalAlign: "middle" }}>
+                        {record.script}
+                    </Tag>
                     : <Text type="secondary">{t("skill.type.promptOnly")}</Text>
             ),
         },
         {
+            key: "enabled",
             title: t("skill.columns.enabled"),
             dataIndex: "enabled",
-            width: compact ? 60 : 90,
+            width: screens.md ? 72 : 60,
             render: (_, record) => (
                 <Switch
                     aria-label={`${record.name} ${t("skill.columns.enabled")}`}
@@ -333,17 +341,20 @@ const SkillsPage = () => {
             ),
         },
         {
+            key: "actions",
             title: t("skill.columns.actions"),
-            width: compact ? 116 : 242,
+            width: screens.md ? 198 : 116,
             render: (_, record) => (
                 <Space size={4} wrap>
                     <Button type="link" size="small" icon={<EyeOutlined />}
+                        title={t("skill.actions.view")}
                         aria-label={`${t("skill.actions.view")} ${record.name}`} onClick={() => handleView(record.name)}>
-                        {t("skill.actions.view")}
+                        {screens.md && t("skill.actions.view")}
                     </Button>
                     <Button type="link" size="small" icon={<ReloadOutlined />}
+                        title={t("skill.actions.reload")}
                         aria-label={`${t("skill.actions.reload")} ${record.name}`} onClick={() => handleReload(record.name)}>
-                        {t("skill.actions.reload")}
+                        {screens.md && t("skill.actions.reload")}
                     </Button>
                     {record.source === "custom" && (
                         <Popconfirm
@@ -360,9 +371,19 @@ const SkillsPage = () => {
     ];
 
     type Layout = { index: number; hidden?: boolean; fixed?: "left" | "right" };
-    // Keep the target visible when scrolling to the switches and destructive actions.
-    const defaults = (): Layout[] => columns.map((_, index) => index === 0 ? { index, fixed: "left" } : { index });
-    const [layout, setLayout] = useState<Layout[]>(defaults);
+    // Keep a separate column selection for each layout when the viewport changes.
+    const defaults = (view: typeof mode): Layout[] => columns.map(({ key }, index) => {
+        if (index === 0) return { index, fixed: "left" };
+        const control = key === "enabled" || key === "actions";
+        if (view === "wide") return { index, fixed: control ? "right" : undefined };
+        return { index, hidden: !control && !(view === "tablet" && key === "description") };
+    });
+    const layouts = {
+        phone: useState(() => defaults("phone")),
+        tablet: useState(() => defaults("tablet")),
+        wide: useState(() => defaults("wide")),
+    };
+    const [layout, setLayout] = layouts[mode];
     const [size, setSize] = useState<"small" | "middle" | "large">("middle");
     const [query, setQuery] = useState("");
     const term = query.trim().toLowerCase();
@@ -381,6 +402,7 @@ const SkillsPage = () => {
     });
     const rank = (item: Layout) => item.fixed === "left" ? -1 : item.fixed === "right" ? 1 : 0;
     const visible = layout.filter(item => !item.hidden).sort((a, b) => rank(a) - rank(b));
+    const tableWidth = visible.reduce((width, { index }) => width + Number(columns[index].width ?? 120), 0);
     const settings = (
         <Flex vertical gap={6}>
             {layout.map(({ index, hidden, fixed }, position) => {
@@ -396,8 +418,8 @@ const SkillsPage = () => {
                         }}>
                         <Checkbox checked={!hidden} disabled={!hidden && visible.length === 1}
                             onChange={e => changeColumn(index, { hidden: !e.target.checked })}
-                            style={{ flex: 1 }}>{title}</Checkbox>
-                        <Select<"left" | "none" | "right"> size="small" value={fixed || "none"} style={{ width: 92 }}
+                            style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{title}</Checkbox>
+                        <Select<"left" | "none" | "right"> size="small" value={fixed || "none"} style={{ width: 116, flexShrink: 0 }}
                             aria-label={t("skill.table.pin", { title })}
                             options={(["left", "none", "right"] as const).map(value => ({ value, label: t(`skill.table.${value}`) }))}
                             onChange={value => changeColumn(index, { fixed: value === "none" ? undefined : value })} />
@@ -408,7 +430,7 @@ const SkillsPage = () => {
                     </Flex>
                 );
             })}
-            <Button size="small" onClick={() => setLayout(defaults())}>{t("skill.table.reset")}</Button>
+            <Button size="small" onClick={() => setLayout(defaults(mode))}>{t("skill.table.reset")}</Button>
         </Flex>
     );
 
@@ -421,7 +443,7 @@ const SkillsPage = () => {
             <Space wrap>
                 <Input allowClear prefix={<SearchOutlined />} value={query} onChange={e => setQuery(e.target.value)}
                     placeholder={t("skill.table.search")} aria-label={t("skill.table.search")} />
-                <LanguageToggle />
+                <LanguageToggle showLabel={!compact} />
                 <Button icon={<ScanOutlined />} onClick={handleScan}>
                     {t("skill.actions.scan")}
                 </Button>
@@ -439,9 +461,8 @@ const SkillsPage = () => {
                     loading={loading} icon={<ReloadOutlined />} onClick={fetchSkills} />
                 <Select aria-label={t("skill.table.density")} value={size} onChange={setSize} style={{ width: 114 }}
                     options={["large", "middle", "small"].map(value => ({ value, label: t(`skill.table.${value}`) }))} />
-                <Popover trigger="click" placement="bottomRight" title={t("skill.table.columns")} content={settings}>
-                    <Button aria-label={t("skill.table.columns")} title={t("skill.table.columns")} icon={<SettingOutlined />} />
-                </Popover>
+                <Button aria-label={t("skill.table.columns")} title={t("skill.table.columns")} icon={<SettingOutlined />}
+                    aria-haspopup="dialog" onClick={() => setColumnsOpen(true)} />
             </Space>
         </Flex>
     );
@@ -452,12 +473,24 @@ const SkillsPage = () => {
                 title={toolbar}
                 rowKey="name"
                 size={size}
-                columns={visible.map(({ index, fixed }) => ({ ...columns[index], key: index, fixed }))}
+                columns={visible.map(({ index, fixed }) => ({ ...columns[index], key: columns[index].key ?? index, fixed }))}
                 dataSource={matches}
                 loading={loading}
                 pagination={false}
-                scroll={{ x: 1400 }}
+                scroll={{ x: tableWidth }}
             />
+
+            <Modal
+                title={t("skill.table.columns")}
+                open={columnsOpen}
+                onCancel={() => setColumnsOpen(false)}
+                footer={null}
+                centered
+                width="min(420px, 94vw)"
+                styles={{ content: { padding: 14 }, body: { maxHeight: "calc(100dvh - 110px)", overflow: "auto" } }}
+            >
+                {settings}
+            </Modal>
 
             {/* Create Modal */}
             <Modal

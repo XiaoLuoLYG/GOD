@@ -4,32 +4,6 @@
     color: #111827;
 }
 
-/* Preserve space between adjacent preview links when they wrap. */
-.setup-model-notice .ant-alert-description a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 28px;
-}
-
-.setup-model-notice summary {
-    line-height: 28px;
-}
-
-@media (max-width: 767px) {
-    .setup-page .setup-runtime-choice {
-        margin-bottom: 12px;
-    }
-
-    .setup-page .setup-model-notice.ant-alert {
-        padding: 12px;
-    }
-
-    .setup-model-notice .ant-alert-message {
-        font-size: 14px;
-        line-height: 1.5;
-    }
-}
-
 .setup-shell {
     width: min(1220px, calc(100vw - 32px));
     margin: 0 auto;
