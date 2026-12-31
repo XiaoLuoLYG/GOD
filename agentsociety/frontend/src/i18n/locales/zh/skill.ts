@@ -98,7 +98,7 @@ export default {
         disableSuccess: '已禁用',
         reloadSuccess: '已重载',
         removeSuccess: '已删除',
-        removeConfirm: '确定删除该自定义技能？此操作不可逆。',
+        removeConfirm: '确定删除自定义技能“{{name}}”吗？此操作不可逆。',
         createSuccess: '创建成功',
         uploadSuccess: '上传成功',
         scanSuccess: '扫描完成',

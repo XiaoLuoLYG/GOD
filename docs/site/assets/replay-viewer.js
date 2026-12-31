@@ -41,6 +41,7 @@
       play: "Play",
       pause: "Pause",
       step: "Step",
+      position: "Replay step",
       loadingStep: "Loading step",
       loadFailed: "Replay failed to load",
       download: "Download",
@@ -89,6 +90,7 @@
       play: "播放",
       pause: "暂停",
       step: "第",
+      position: "回放进度",
       loadingStep: "正在加载步骤",
       loadFailed: "回放加载失败",
       download: "下载",
@@ -627,7 +629,12 @@
       play.textContent = state.playing ? text("pause") : text("play");
     }
     var point = state.timeline[state.stepIndex];
-    setText("[data-step-label]", point ? stepText(point.step) : stepText(0));
+    var label = stepText(point ? point.step : 0);
+    if (range) {
+      range.setAttribute("aria-label", text("position"));
+      range.setAttribute("aria-valuetext", label);
+    }
+    setText("[data-step-label]", label);
   }
 
   function loadStepByIndex(index) {

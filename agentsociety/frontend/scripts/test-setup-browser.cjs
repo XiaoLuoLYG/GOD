@@ -5,6 +5,128 @@ const test = require('node:test')
 require('./test-agent-builder-browser.cjs')
 const { chromium } = require('playwright-core')
 
+async function smallScreen(t, locale) {
+  const { preview } = await import('vite')
+  const server = await preview({
+    root: join(__dirname, '..'), configFile: false, preview: { host: '127.0.0.1', port: 0 },
+  })
+  t.after(() => server.close())
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale, viewport: { width: 320, height: 568 } })
+  page.setDefaultTimeout(8000)
+  return { page, root: server.resolvedUrls.local[0] }
+}
+
+test('Setup updates the document language and title when switching languages', { timeout: 25000 }, async t => {
+  const { page, root } = await smallScreen(t, 'zh-CN')
+  await page.route('**/api/**', route => route.fulfill({ json: { setup_mode: true, model_config: {} } }))
+  await page.goto(root + 'setup')
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-CN' && document.title === 'GOD 实验初始化')
+  await page.getByRole('button', { name: '切换到英文' }).click()
+  await page.waitForFunction(() => document.documentElement.lang === 'en' && document.title === 'GOD Experiment Setup')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+})
+
+test('Map Studio distinguishes local drafts from billable or unknown image settings', { timeout: 30000 }, async t => {
+  const { page, root } = await smallScreen(t, 'en-US')
+  const writes = []
+  let saved = { IMAGE_GEN_API_KEY: { configured: false, value: '' } }
+  await page.route('**/api/**', route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().method())
+    if (!saved) return route.fulfill({ status: 503, body: 'Settings unavailable' })
+    return route.fulfill({ json: { image_model_default: 'next-model', image_model_config: saved } })
+  })
+  await page.goto(root + 'map-studio')
+  const options = page.locator('[data-testid="map-image-config"]')
+  const summary = options.locator('summary')
+  await summary.getByText('Local placeholder').waitFor()
+  assert.equal(await options.evaluate(el => el.open), false)
+  assert(await page.locator('.map-studio-canvas-panel').isHidden())
+  const generate = page.getByRole('button', { name: /Generate map/ })
+  const bounds = await generate.boundingBox()
+  assert(bounds.y >= 0 && bounds.y + bounds.height <= 568)
+  await summary.press('Enter')
+  await options.getByRole('button', { name: 'Save to local .env' }).waitFor()
+  assert.doesNotMatch(await options.innerText(), /mapStudio\./)
+  await options.getByLabel('Provider', { exact: true }).waitFor()
+  await options.getByLabel('API base URL', { exact: true }).waitFor()
+  const key = options.getByLabel('Image API key', { exact: true })
+  await key.fill('local-test')
+  await summary.press('Enter')
+  await summary.getByText('May incur charges').waitFor()
+  assert(await key.isHidden())
+
+  saved = {
+    IMAGE_GEN_API_BASE: { value: 'https://api.openai.com/v1' },
+    IMAGE_GEN_MODEL_NAME: { value: 'gpt-image-1.5' },
+    IMAGE_GEN_API_KEY: { configured: true, value: '***' },
+  }
+  await page.reload()
+  await summary.getByText('May incur charges').waitFor()
+  await page.getByRole('button', { name: 'Use next-model' }).click()
+  assert.equal(await options.getByLabel('Model name', { exact: true }).inputValue(), 'next-model')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+  saved = null
+  await page.reload()
+  await summary.getByText('May incur charges').waitFor()
+  assert.deepEqual(writes, [])
+})
+
+test('Mobile skill actions keep the target name in view and identify it before removal', { timeout: 25000 }, async t => {
+  const { page, root } = await smallScreen(t, 'en-US')
+  const name = 'reading.club.notice'
+  const writes = []
+  await page.route('**/api/**', route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().method())
+    return route.fulfill({ json: { success: true, skills: [{ name, source: 'custom', enabled: true }] } })
+  })
+  await page.goto(root + 'skills')
+  const label = page.getByRole('button', { name, exact: true })
+  const remove = page.getByRole('button', { name: 'Remove ' + name })
+  await label.waitFor()
+  const table = page.locator('.ant-table-content')
+  const toggle = page.getByRole('switch', { name: name + ' Status' })
+  const description = page.getByRole('columnheader', { name: 'Description', exact: true })
+  const arrange = page.getByRole('button', { name: 'Arrange columns' })
+  for (const width of [320, 390, 576, 768, 1024]) {
+    await page.setViewportSize({ width, height: 568 })
+    await description.waitFor({ state: width < 576 ? 'hidden' : 'visible' })
+    assert(await table.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await toggle.click({ trial: true })
+    await remove.click({ trial: true })
+    assert.equal(await table.evaluate(el => el.scrollLeft), 0)
+  }
+  await page.setViewportSize({ width: 320, height: 568 })
+  await description.waitFor({ state: 'hidden' })
+  const dialog = page.getByRole('dialog')
+  await arrange.click()
+  await dialog.getByRole('checkbox', { name: 'Description' }).check()
+  assert(await dialog.locator('.ant-modal-body').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await description.waitFor()
+  await table.evaluate(el => { el.scrollLeft = el.scrollWidth })
+  await toggle.click({ trial: true })
+  await remove.click()
+  await page.getByText('Remove the custom skill “' + name + '”?', { exact: false }).waitFor()
+  const box = await label.boundingBox()
+  assert(box.x >= 0 && box.x + box.width <= (await remove.boundingBox()).x)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.setViewportSize({ width: 1366, height: 820 })
+  await page.getByRole('columnheader', { name: 'Script', exact: true }).waitFor()
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.getByRole('columnheader', { name: 'Script', exact: true }).waitFor({ state: 'hidden' })
+  assert(await description.isVisible())
+  await arrange.click()
+  await dialog.getByRole('button', { name: 'Reset columns' }).click()
+  await dialog.locator('.ant-modal-close').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await description.waitFor({ state: 'hidden' })
+  assert(await table.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  assert.deepEqual(writes, [])
+})
+
 test('Batch append syncs saved residents and retries without another import or save', { timeout: 30000 }, async t => {
   const { preview } = await import('vite')
   const server = await preview({

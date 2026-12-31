@@ -3689,6 +3689,7 @@ function ReplaySession({
                             <div className="pixel-step-nav-buttons">
                                 <Button
                                     shape="circle"
+                                    aria-label={t('replay.pixel.topbar.previousStep')}
                                     icon={<StepBackwardOutlined />}
                                     disabled={timeline.length <= 1}
                                     onClick={() => {
@@ -3698,6 +3699,7 @@ function ReplaySession({
                                 />
                                 <Button
                                     shape="circle"
+                                    aria-label={t('replay.pixel.topbar.nextStep')}
                                     icon={<StepForwardOutlined />}
                                     disabled={timeline.length <= 1}
                                     onClick={() => {
@@ -3729,6 +3731,7 @@ function ReplaySession({
                             <Select
                                 value={intervalMs}
                                 className="pixel-rail-speed-select"
+                                aria-label={t('replay.pixel.topbar.speed')}
                                 onChange={setIntervalMs}
                                 options={[
                                     { value: 1500, label: '0.7x' },
@@ -3742,6 +3745,8 @@ function ReplaySession({
                     </div>
                     <input
                         className="pixel-replay-range"
+                        aria-label={t('replay.pixel.topbar.position')}
+                        aria-valuetext={t('replay.pixel.topbar.stepTag', { step: timeline.length ? currentStep + 1 : 0 })}
                         type="range"
                         min={0}
                         max={Math.max(0, timeline.length - 1)}

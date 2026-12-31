@@ -4,7 +4,7 @@ import {
     Button,
     Card,
     Col,
-    Divider,
+    Grid,
     Input,
     Modal,
     Popconfirm,
@@ -46,7 +46,7 @@ import {
 } from './agentEditor';
 import './agentStudio.css';
 
-const { Text, Paragraph } = Typography;
+const { Text } = Typography;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -301,11 +301,6 @@ const normalizeAgentsForStudio = (config: InitConfigPayload, mapId: string): Ini
     };
 };
 
-const shortJson = (value: unknown, maxLength = 120) => {
-    const text = JSON.stringify(value ?? {});
-    return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
-};
-
 const getDuplicateIds = (agents: AgentRecord[]) => {
     const seen = new Set<number>();
     const duplicates = new Set<number>();
@@ -427,6 +422,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     );
     const [hypothesisId, setHypothesisId] = useState(explicitHypothesisId || '1');
     const [experimentId, setExperimentId] = useState(explicitExperimentId || '1');
+    const compact = Grid.useBreakpoint().xs;
     const [configPath, setConfigPath] = useState('');
     const [draft, setDraft] = useState<{ target: string; config: InitConfigPayload; dirty: boolean }>();
     const [experimentContext, setExperimentContext] = useState<UnknownRecord | null>(null);
@@ -440,6 +436,8 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
     const [agentInitialValues, setAgentInitialValues] = useState<AgentFormValues | null>(null);
     const [importModalOpen, setImportModalOpen] = useState(false);
     const [importFormat, setImportFormat] = useState<'auto' | 'csv' | 'json'>('auto');
+    const importContentId = React.useId();
+    const importInput = React.useRef<React.ComponentRef<typeof Input.TextArea>>(null);
     const [importContent, setImportContent] = useState('');
     const [importMode, setImportMode] = useState<'append' | 'replace'>('append');
     const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
@@ -500,11 +498,6 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
             })
         ));
     }, [selectedAgentPack, mapLocations]);
-
-    const jsonPreviewText = (value: unknown, maxLength?: number) => {
-        const text = jsonStringify(value);
-        return maxLength ? shortJson(value, maxLength) : text;
-    };
 
     useEffect(() => {
         fetchCustom('/api/v1/modules/agent_classes')
@@ -1003,63 +996,55 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
         if (importMode === 'append') await onSaved?.();
     };
 
+    const agentStatus = (record: AgentRecord) => {
+        if (duplicateIds.has(record.agent_id)) return <Tag color="red">{t('agentBuilder.status.duplicateId')}</Tag>;
+        if (record.kwargs?.id !== record.agent_id) return <Tag color="orange">{t('agentBuilder.status.idMismatch')}</Tag>;
+        return compact ? null : <Tag color="green">{t('agentBuilder.status.valid')}</Tag>;
+    };
+
     const agentColumns: ColumnsType<AgentRecord> = [
         {
             title: 'ID',
             dataIndex: 'agent_id',
-            width: 90,
+            width: 80,
+            responsive: ['sm'],
             sorter: (a, b) => a.agent_id - b.agent_id,
         },
         {
             title: t('agentBuilder.columns.name'),
-            render: (_, record) => getAgentName(record),
-        },
-        {
-            title: t('agentBuilder.columns.agentType'),
-            dataIndex: 'agent_type',
-            render: (value: string) => <Tag color="blue">{value}</Tag>,
-        },
-        {
-            title: t('agentBuilder.columns.profile'),
-            render: (_, record) => (
-                <Tooltip title={<pre style={{ margin: 0 }}>{jsonPreviewText(record.kwargs?.profile)}</pre>}>
-                    <Text code>{jsonPreviewText(record.kwargs?.profile, 120)}</Text>
-                </Tooltip>
-            ),
-        },
-        {
-            title: t('agentBuilder.columns.kwargs'),
             render: (_, record) => {
-                const rest = omitKeys(record.kwargs || {}, ['profile']);
+                const role = record.kwargs?.profile?.role;
                 return (
-                    <Tooltip title={<pre style={{ margin: 0 }}>{jsonPreviewText(rest)}</pre>}>
-                        <Text code>{jsonPreviewText(rest, 120)}</Text>
-                    </Tooltip>
+                    <div className="agent-studio-identity">
+                        <Text strong>{getAgentName(record)}</Text>
+                        {compact && <Text type="secondary"> #{record.agent_id}</Text>}
+                        {typeof role === 'string' && role.trim() && <div>{role}</div>}
+                        {compact && agentStatus(record)}
+                    </div>
                 );
             },
         },
         {
+            title: t('agentBuilder.columns.agentType'),
+            dataIndex: 'agent_type',
+            responsive: ['sm'],
+        },
+        {
             title: t('agentBuilder.columns.status'),
             width: 130,
-            render: (_, record) => {
-                if (duplicateIds.has(record.agent_id)) {
-                    return <Tag color="red">{t('agentBuilder.status.duplicateId')}</Tag>;
-                }
-                if (record.kwargs?.id !== record.agent_id) {
-                    return <Tag color="orange">{t('agentBuilder.status.idMismatch')}</Tag>;
-                }
-                return <Tag color="green">{t('agentBuilder.status.valid')}</Tag>;
-            },
+            responsive: ['sm'],
+            render: (_, record) => agentStatus(record),
         },
         {
             title: t('agentBuilder.columns.actions'),
-            width: 110,
+            width: 96,
+            fixed: compact ? undefined : 'right',
             render: (_, record) => (
                 <Space size="small">
                     <Tooltip title={t('agentBuilder.actions.edit')}>
                         <Button size="small" aria-label={t('agentBuilder.actions.edit')} icon={<EditOutlined />} disabled={saving} onClick={() => openEditAgent(record)} />
                     </Tooltip>
-                    <Popconfirm disabled={saving} title={t('agentBuilder.messages.deleteConfirm')} onConfirm={() => deleteAgent(record.agent_id)}>
+                    <Popconfirm disabled={saving} title={t('agentBuilder.messages.deleteConfirm', { name: getAgentName(record), id: record.agent_id })} onConfirm={() => deleteAgent(record.agent_id)}>
                         <Button size="small" aria-label={t('agentBuilder.actions.delete')} disabled={saving} danger icon={<DeleteOutlined />} />
                     </Popconfirm>
                 </Space>
@@ -1067,21 +1052,39 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
         },
     ];
 
+    const rowStatus = (row: ImportPreviewRow) => row.valid
+        ? <Tag color="green">{t('agentBuilder.status.valid')}</Tag>
+        : <Tag color="red">{t('agentBuilder.status.invalid')}</Tag>;
+    const rowDescription = (row: ImportPreviewRow) => row.agent
+        ? `${row.agent.agent_id} · ${getAgentName(row.agent)} · ${row.agent.agent_type}`
+        : '-';
     const previewColumns: ColumnsType<ImportPreviewRow> = [
-        { title: t('agentBuilder.columns.row'), dataIndex: 'row_index', width: 80 },
+        {
+            title: t('agentBuilder.actions.preview'),
+            responsive: ['xs'],
+            render: (_, row) => (
+                <>
+                    <div>{t('agentBuilder.columns.row')} {row.row_index} · {rowStatus(row)}</div>
+                    {row.agent && <div>{rowDescription(row)}</div>}
+                    {row.errors.length > 0 && <div>{t('agentBuilder.columns.errors')} · {row.errors.join('; ')}</div>}
+                </>
+            ),
+        },
+        { title: t('agentBuilder.columns.row'), dataIndex: 'row_index', width: 80, responsive: ['sm'] },
         {
             title: t('agentBuilder.columns.status'),
+            responsive: ['sm'],
             width: 110,
-            render: (_, row) => row.valid
-                ? <Tag color="green">{t('agentBuilder.status.valid')}</Tag>
-                : <Tag color="red">{t('agentBuilder.status.invalid')}</Tag>,
+            render: (_, row) => rowStatus(row),
         },
         {
             title: t('agentBuilder.columns.agent'),
-            render: (_, row) => row.agent ? `${row.agent.agent_id} · ${getAgentName(row.agent)} · ${row.agent.agent_type}` : '-',
+            responsive: ['sm'],
+            render: (_, row) => rowDescription(row),
         },
         {
             title: t('agentBuilder.columns.errors'),
+            responsive: ['sm'],
             render: (_, row) => row.errors.length ? row.errors.join('; ') : '-',
         },
     ];
@@ -1122,6 +1125,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={24} lg={12}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.workspace')}
+                                aria-label={t('agentBuilder.fields.workspace')}
                                 readOnly={embedded || saving || loading}
                                 value={workspacePath}
                                 onChange={(event) => setWorkspacePath(event.target.value)}
@@ -1131,6 +1135,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={12} lg={6}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.hypothesis')}
+                                aria-label={t('agentBuilder.fields.hypothesis')}
                                 readOnly={embedded || saving || loading}
                                 value={hypothesisId}
                                 onChange={(event) => setHypothesisId(event.target.value)}
@@ -1139,6 +1144,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         <Col xs={12} lg={6}>
                             <Input
                                 addonBefore={t('agentBuilder.fields.experiment')}
+                                aria-label={t('agentBuilder.fields.experiment')}
                                 readOnly={embedded || saving || loading}
                                 value={experimentId}
                                 onChange={(event) => setExperimentId(event.target.value)}
@@ -1155,12 +1161,11 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                             message={agents.length ? t('agentBuilder.messages.unsaved') : t('agentBuilder.messages.emptyDraft')} />
                     )}
                     {configPath && (
-                        <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>
-                            {t('agentBuilder.messages.loadedFrom')} <Text code>{configPath}</Text>
-                        </Paragraph>
+                        <details className="agent-studio-source">
+                            <summary>{t('agentBuilder.messages.loadedFrom')}</summary>
+                            <Text code copyable>{configPath}</Text>
+                        </details>
                     )}
-
-                    <Divider />
 
                     <Space wrap className="agent-studio-action-bar">
                         <Button type="primary" icon={<PlusOutlined />} onClick={openCreateAgent} disabled={!config || saving}>
@@ -1199,7 +1204,31 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         dataSource={agents}
                         loading={loading}
                         pagination={{ pageSize: 10, showSizeChanger: true }}
-                        scroll={{ x: 900 }}
+                        scroll={compact ? undefined : { x: 720 }}
+                        expandable={{
+                            columnWidth: 44,
+                            expandedRowRender: record => (
+                                <div className="agent-studio-record">
+                                    {compact && <strong>{record.agent_type}</strong>}
+                                    <div>
+                                        <strong>{t('agentBuilder.columns.profile')}</strong>
+                                        <pre
+                                            role="region"
+                                            aria-label={`${getAgentName(record)} · ${t('agentBuilder.columns.profile')}`}
+                                            tabIndex={0}
+                                        >{jsonStringify(record.kwargs?.profile)}</pre>
+                                    </div>
+                                    <div>
+                                        <strong>{t('agentBuilder.columns.kwargs')}</strong>
+                                        <pre
+                                            role="region"
+                                            aria-label={`${getAgentName(record)} · ${t('agentBuilder.columns.kwargs')}`}
+                                            tabIndex={0}
+                                        >{jsonStringify(omitKeys(record.kwargs || {}, ['profile']))}</pre>
+                                    </div>
+                                </div>
+                            ),
+                        }}
                     />
             </Card>
 
@@ -1220,6 +1249,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
 
             <Modal
                 title={t('agentBuilder.import.title')}
+                className="agent-studio-dialog"
                 open={importModalOpen}
                 closable={!saving}
                 keyboard={!saving}
@@ -1232,18 +1262,17 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         {dirty ? t('agentBuilder.actions.addToDraft') : t('agentBuilder.actions.applyValidRows')}
                     </Button>,
                 ]}
-                width="82vw"
+                width="min(1120px, 94vw)"
                 destroyOnHidden
             >
                 <Space direction="vertical" style={{ width: '100%' }} size={12}>
-                    <Alert
-                        type="info"
-                        showIcon
-                        message={t('agentBuilder.import.help')}
-                    />
+                    <details className="agent-studio-format">
+                        <summary>{t('agentBuilder.import.csvFields')}</summary>
+                        {t('agentBuilder.import.help')}
+                    </details>
                     {dirty && <Alert type="warning" showIcon message={t('agentBuilder.messages.draftImport')} />}
-                    <Row gutter={12}>
-                        <Col span={12}>
+                    <Row gutter={[0, 8]}>
+                        <Col xs={24} md={12} role="radiogroup" aria-label={t('agentBuilder.import.format')}>
                             <Radio.Group value={importFormat} disabled={saving} onChange={(event) => {
                                 invalidateImportPreview();
                                 setImportFormat(event.target.value);
@@ -1253,7 +1282,7 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                                 <Radio.Button value="json">JSON</Radio.Button>
                             </Radio.Group>
                         </Col>
-                        <Col span={12} style={{ textAlign: 'right' }}>
+                        <Col xs={24} md={12} role="radiogroup" aria-label={t('agentBuilder.import.mode')}>
                             <Radio.Group value={importMode} disabled={saving} onChange={(event) => setImportMode(event.target.value)}>
                                 <Radio.Button value="append">{t('agentBuilder.import.append')}</Radio.Button>
                                 <Radio.Button value="replace" disabled={dirty}>{t('agentBuilder.import.replace')}</Radio.Button>
@@ -1268,11 +1297,18 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                         }}
                         maxCount={1}
                         accept=".csv,.json"
+                        onRemove={() => {
+                            invalidateImportPreview();
+                            importInput.current?.focus({ preventScroll: true });
+                        }}
                     >
                         <p className="ant-upload-drag-icon"><UploadOutlined /></p>
                         <p className="ant-upload-text">{t('agentBuilder.import.dropText')}</p>
                     </Upload.Dragger>
+                    <label htmlFor={importContentId}>{t('agentBuilder.import.content')}</label>
                     <Input.TextArea
+                        id={importContentId}
+                        ref={importInput}
                         rows={10}
                         readOnly={saving}
                         value={importContent}
@@ -1290,9 +1326,10 @@ export const AgentBuilderPanel: React.FC<AgentBuilderPanelProps> = ({
                             columns={previewColumns}
                             dataSource={importPreview.rows}
                             pagination={{ pageSize: 8 }}
-                            scroll={{ x: 720 }}
+                            tableLayout="fixed"
+                            className="agent-import-preview"
                             title={() => (
-                                <Space>
+                                <Space wrap>
                                     <Tag color="green">{t('agentBuilder.import.validCount', { count: importPreview.valid_count })}</Tag>
                                     <Tag color={importPreview.invalid_count ? 'red' : 'default'}>
                                         {t('agentBuilder.import.invalidCount', { count: importPreview.invalid_count })}

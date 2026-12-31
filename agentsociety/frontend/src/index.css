@@ -148,7 +148,7 @@ body::before {
 .ant-input-number-focused,
 .ant-select-focused .ant-select-selector,
 .ant-mentions-focused {
-    outline: 2px solid rgba(45, 145, 163, 0.34);
+    outline: 2px solid #146878;
     outline-offset: 2px;
 }
 
@@ -161,6 +161,12 @@ body::before {
     border-radius: 5px;
     font-weight: 600;
 }
+
+/* Preserve the status colors but make 12px labels readable on the pale tag backgrounds. */
+.ant-tag.ant-tag-green { color: #28672a; }
+.ant-tag.ant-tag-orange { color: #8a4409; }
+.ant-tag.ant-tag-cyan { color: #066466; }
+.ant-tag.ant-tag-blue { color: #145ba6; }
 
 .ant-alert-info {
     border-color: rgba(45, 145, 163, 0.2);

@@ -7,6 +7,7 @@ import {
     Input,
     InputNumber,
     Modal,
+    Popconfirm,
     Select,
     Space,
     Steps,
@@ -17,10 +18,9 @@ import {
     message,
 } from 'antd';
 import {
-    BgColorsOutlined,
-    CheckCircleOutlined,
+    CheckOutlined,
     DownloadOutlined,
-    ExperimentOutlined,
+    EditOutlined,
     ImportOutlined,
     PictureOutlined,
     ReloadOutlined,
@@ -166,15 +166,6 @@ const parseAgentPackAgentSelectionKey = (value?: string) => {
 const allStepKeys = ['seed', 'identity', 'appearance', 'personality', 'daily', 'review'] as const;
 type StepKey = typeof allStepKeys[number];
 type ChoiceStepKey = Exclude<StepKey, 'seed' | 'review'>;
-
-const stepIcons: Record<StepKey, React.ReactNode> = {
-    seed: <RobotOutlined />,
-    identity: <UserOutlined />,
-    appearance: <BgColorsOutlined />,
-    personality: <ExperimentOutlined />,
-    daily: <ReloadOutlined />,
-    review: <CheckCircleOutlined />,
-};
 
 const safeParseObject = (value: string, fallback: Record<string, any>) => {
     try {
@@ -327,8 +318,9 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     onSave,
 }) => {
     const { t, i18n } = useTranslation();
+    const fieldPrefix = React.useId();
     const copy = (key: string, values?: Record<string, unknown>) => t(`agentBuilder.studio.${key}`, values) as string;
-    const [currentStep, setCurrentStep] = useState(0);
+    const [stepIndex, setCurrentStep] = useState(0);
     const [duplicating, setDuplicating] = useState(false);
     const [saving, setSaving] = useState(false);
     const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -341,6 +333,9 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     const [photoName, setPhotoName] = useState('');
     const [photoFile, setPhotoFile] = useState<File | null>(null);
     const [photoPreviewUrl, setPhotoPreviewUrl] = useState('');
+    const [photoApplied, setPhotoApplied] = useState(false);
+    const pendingPhoto = Boolean(photoFile && !photoApplied);
+    const photoLabel = photoFile?.name || photoName;
     const [characterAsset, setCharacterAsset] = useState<CharacterAsset | null>(null);
     const [imageConfig, setImageConfig] = useState(emptyImageConfig);
     const [defaultImageModel, setDefaultImageModel] = useState('');
@@ -388,11 +383,26 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     const profileForView = useMemo(() => safeParseObject(profileJsonText, {}), [profileJsonText]);
     const appearanceForView = asRecord(profileForView.appearance);
     const hasExistingSprite = Boolean(appearanceForView.character_sprite);
-    const hasVisualReference = Boolean(photoFile || photoName || characterAsset || hasExistingSprite);
+    // A local selection is provisional. Only a generated image replaces the saved appearance.
+    const hasVisualReference = Boolean(photoName || characterAsset || hasExistingSprite);
     const stepKeys = useMemo<StepKey[]>(() => (
         hasVisualReference ? allStepKeys.filter((key) => key !== 'appearance') : [...allStepKeys]
     ), [hasVisualReference]);
-    const currentStepKey = stepKeys[currentStep] || 'review';
+    // A late image result can remove the appearance step while the review is open.
+    const currentStep = Math.min(stepIndex, stepKeys.length - 1);
+    const currentStepKey = stepKeys[currentStep];
+
+    const stepHeading = React.useRef<HTMLDivElement>(null);
+    const photoAction = React.useRef<React.ComponentRef<typeof Button>>(null);
+    const previousView = React.useRef({ open, currentStep, pendingPhoto });
+    React.useLayoutEffect(() => {
+        const previous = previousView.current;
+        previousView.current = { open, currentStep, pendingPhoto };
+        if (!open || !previous.open) return;
+        // Next and Remove disappear on activation. Keep keyboard focus inside the dialog.
+        if (previous.currentStep !== currentStep) stepHeading.current?.focus();
+        else if (previous.pendingPhoto && !photoFile) photoAction.current?.focus();
+    }, [open, currentStep, pendingPhoto, photoFile]);
 
     const visibleGroups = useMemo(() => (
         groups.filter((group) => group.step === currentStepKey)
@@ -940,10 +950,9 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     }, [open, autoGeneratePending]);
 
     const selectCharacterPhoto = async (file: File) => {
-        setPhotoName(file.name);
         setPhotoFile(file);
         setPhotoPreviewUrl(URL.createObjectURL(file));
-        setCharacterAsset(null);
+        setPhotoApplied(false);
 
         const signal = generationScope.current?.signal;
         if (photoFile || !signal || signal.aborted) return;
@@ -958,6 +967,18 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             if (!signal.aborted) message.warning(error instanceof Error ? error.message : String(error));
         }
     };
+
+    const removePendingPhoto = () => {
+        setPhotoFile(null);
+        setPhotoPreviewUrl('');
+        setImageConfig(emptyImageConfig);
+    };
+
+    const removePhotoButton = pendingPhoto && (
+        <Button key="remove-photo" onClick={removePendingPhoto} disabled={characterGenerating || generating}>
+            {copy('removePhoto')}
+        </Button>
+    );
 
     const requestCharacterGeneration = async () => {
         if (!photoFile) {
@@ -990,6 +1011,8 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             }
             const nextAsset = await response.json() as CharacterAsset;
             if (signal.aborted) return;
+            setPhotoName(photoFile.name);
+            setPhotoApplied(true);
             setCharacterAsset(nextAsset);
             const nextPatch = patchFromSelections(selectedChoices, customChoices, groups, nextAsset, photoFile.name);
             applyProfilePatch(nextPatch, selectedChoices, customChoices, nextAsset, photoFile.name);
@@ -1138,7 +1161,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     };
 
     const buildCurrentAgent = () => {
-        if (photoFile && !characterAsset) {
+        if (pendingPhoto) {
             message.warning(copy('spriteRequiredBeforeSave'));
             return null;
         }
@@ -1266,6 +1289,7 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         const role = labelForChoice(groupById.get('identity_role'), selectedChoices.identity_role || '');
         const core = labelForChoice(groupById.get('personality_core'), selectedChoices.personality_core || '');
         const form = labelForChoice(groupById.get('appearance_form'), selectedChoices.appearance_form || '');
+        const persona = shortText(profileForView.persona);
         const visibleCharacterAsset = characterAsset || assetFromProfile(profileForView);
         return (
             <div className={`agent-studio-preview-card ${compact ? 'compact' : ''}`}>
@@ -1284,24 +1308,18 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                             alt={copy('characterAlt')}
                         />
                     ) : (
-                        <div className="agent-studio-preview-placeholder" aria-label={copy('characterAlt')}>
-                            <span className="agent-studio-preview-head" />
-                            <span className="agent-studio-preview-body-shape" />
-                            <span className="agent-studio-preview-leg left" />
-                            <span className="agent-studio-preview-leg right" />
-                        </div>
+                        <UserOutlined className="agent-studio-no-sprite" aria-hidden />
                     )}
                     <div className="agent-studio-preview-copy">
                         <Text strong>{name || copy('unnamed')}</Text>
                         <Space wrap size={[6, 6]}>
                             {role && <Tag color="blue">{role}</Tag>}
-                            {core && <Tag color="purple">{core}</Tag>}
                             {form && <Tag>{form}</Tag>}
                             {selectedLocationLabel && <Tag color="green">{selectedLocationLabel}</Tag>}
                         </Space>
-                        <Text type="secondary">
-                            {visibleCharacterAsset ? copy('spriteReady', { file: visibleCharacterAsset.filename }) : copy('previewEmpty')}
-                        </Text>
+                        {core && <Text>{core}</Text>}
+                        {!compact && persona && persona !== shortText(core) && <Text>{persona}</Text>}
+                        {visibleCharacterAsset && <Text type="secondary">{copy('spriteReady', { file: visibleCharacterAsset.filename })}</Text>}
                     </div>
                 </div>
             </div>
@@ -1312,22 +1330,25 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
         <div className="agent-studio-grid">
             <div className="agent-studio-main">
                 <div className="agent-studio-field-row">
-                    <Form.Item label={t('agentBuilder.fields.agentId')} required
+                    <Form.Item label={t('agentBuilder.fields.agentId')} htmlFor={`${fieldPrefix}-id`} required
                         validateStatus={invalidId ? 'error' : undefined}
                         help={invalidId ? copy('chooseId', { min: minAgentId }) : undefined}>
                         <InputNumber
+                            id={`${fieldPrefix}-id`}
+                            disabled={characterGenerating}
                             min={minAgentId}
                             value={agentId}
                             onChange={(value) => {
                                 setAgentId(Number(value ?? minAgentId ?? 1));
-                                if (photoFile) setCharacterAsset(null);
+                                if (photoFile) setPhotoApplied(false);
                             }}
                             style={{ width: '100%' }}
                         />
                     </Form.Item>
-                    <Form.Item label={t('agentBuilder.fields.agentType')} required>
+                    <Form.Item label={t('agentBuilder.fields.agentType')} htmlFor={`${fieldPrefix}-type`} required>
                         {agentClasses.length ? (
                             <Select
+                                id={`${fieldPrefix}-type`}
                                 value={agentType}
                                 onChange={setAgentType}
                                 showSearch
@@ -1337,24 +1358,27 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                                 }))}
                             />
                         ) : (
-                            <Input value={agentType} onChange={(event) => setAgentType(event.target.value)} />
+                            <Input id={`${fieldPrefix}-type`} value={agentType} onChange={(event) => setAgentType(event.target.value)} />
                         )}
                     </Form.Item>
-                    <Form.Item label={t('agentBuilder.fields.name')} required
+                    <Form.Item label={t('agentBuilder.fields.name')} htmlFor={`${fieldPrefix}-name`} required
                         validateStatus={invalidName ? 'error' : undefined}
                         help={invalidName ? copy('chooseName') : undefined}>
                         <Input
+                            id={`${fieldPrefix}-name`}
                             value={name}
+                            disabled={characterGenerating}
                             onChange={(event) => {
                                 setName(event.target.value);
-                                if (photoFile) setCharacterAsset(null);
+                                if (photoFile) setPhotoApplied(false);
                             }}
                             placeholder={copy('namePlaceholder')}
                         />
                     </Form.Item>
                 </div>
-                <Form.Item label={copy('seedPrompt')}>
+                <Form.Item label={copy('seedPrompt')} htmlFor={`${fieldPrefix}-seed`}>
                     <Input.TextArea
+                        id={`${fieldPrefix}-seed`}
                         rows={4}
                         value={sourcePrompt}
                         onChange={(event) => setSourcePrompt(event.target.value)}
@@ -1362,32 +1386,31 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                     />
                 </Form.Item>
                 <div className="agent-studio-agent-hub">
-                    <div>
-                        <Text strong>{copy('agentHub')}</Text>
-                        <Paragraph type="secondary">{copy('agentHubHint')}</Paragraph>
-                    </div>
-                    <Space.Compact style={{ width: '100%' }}>
-                        <Select
-                            loading={agentPacksLoading}
-                            value={selectedPackAgent}
-                            onChange={setSelectedPackAgent}
-                            options={agentPackOptions}
-                            placeholder={agentPackOptions.length ? copy('agentHubPlaceholder') : copy('agentHubEmpty')}
-                            showSearch
-                            optionFilterProp="label"
-                            style={{ minWidth: 0, flex: 1 }}
-                        />
-                        <Button icon={<ImportOutlined />} disabled={!selectedPackAgentRecord} onClick={importSelectedPackAgent}>
-                            {copy('importFromHub')}
-                        </Button>
-                    </Space.Compact>
+                    {(agentPacksLoading || agentPackOptions.length > 0) && (
+                        <Space.Compact style={{ width: '100%' }}>
+                            <Select
+                                aria-label={copy('agentHub')}
+                                loading={agentPacksLoading}
+                                value={selectedPackAgent}
+                                onChange={setSelectedPackAgent}
+                                options={agentPackOptions}
+                                placeholder={copy('agentHubPlaceholder')}
+                                showSearch
+                                optionFilterProp="label"
+                                style={{ minWidth: 0, flex: 1 }}
+                            />
+                            <Button icon={<ImportOutlined />} disabled={!selectedPackAgentRecord} onClick={importSelectedPackAgent}>
+                                {copy('importFromHub')}
+                            </Button>
+                        </Space.Compact>
+                    )}
                     <Button icon={<ImportOutlined />} onClick={() => setAgentPackZipImportOpen(true)}>
                         {copy('importAgentPackZip')}
                     </Button>
                 </div>
                 <div className="agent-studio-field-row compact">
-                    <Form.Item label="MBTI">
-                        <Input value={mbti} onChange={(event) => setMbti(event.target.value.toUpperCase())} placeholder="INTP / ENFJ" maxLength={4} />
+                    <Form.Item label="MBTI" htmlFor={`${fieldPrefix}-mbti`}>
+                        <Input id={`${fieldPrefix}-mbti`} value={mbti} onChange={(event) => setMbti(event.target.value.toUpperCase())} placeholder="INTP / ENFJ" maxLength={4} />
                     </Form.Item>
                     <Form.Item label={copy('photoReference')}>
                         <Upload
@@ -1397,11 +1420,12 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                             }}
                             showUploadList={false}
                             maxCount={1}
+                            disabled={characterGenerating || generating}
                             accept="image/*"
                         >
-                            <Tooltip title={photoName || undefined}>
-                                <Button className="agent-studio-photo-button" icon={<UploadOutlined />}>
-                                    <span className="agent-studio-photo-name">{photoName || copy('choosePhoto')}</span>
+                            <Tooltip title={photoLabel || undefined}>
+                                <Button ref={photoAction} className="agent-studio-photo-button" icon={<UploadOutlined />} disabled={characterGenerating || generating}>
+                                    <span className="agent-studio-photo-name">{photoLabel || copy('choosePhoto')}</span>
                                 </Button>
                             </Tooltip>
                         </Upload>
@@ -1418,12 +1442,12 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                             {photoPreviewUrl && (
                                 <div className="agent-studio-preview-box">
                                     <Text type="secondary">{copy('referencePreview')}</Text>
-                                    <img src={photoPreviewUrl} alt={photoName} />
+                                    <img src={photoPreviewUrl} alt={photoLabel} />
                                 </div>
                             )}
                             <div className="agent-studio-preview-box sprite">
                                 <Text type="secondary">{copy('spritePreview')}</Text>
-                                {characterAsset ? (
+                                {!pendingPhoto && characterAsset ? (
                                     <img
                                         src={characterAsset.preview_data_url || absoluteAssetUrl(characterAsset.image_url)}
                                         alt={characterAsset.sprite_name}
@@ -1434,15 +1458,17 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                             </div>
                         </div>
                         <div className="agent-studio-field-row image-config">
-                            <Form.Item label="IMAGE_GEN_PROVIDER">
+                            <Form.Item label={<span title="IMAGE_GEN_PROVIDER">{t('mapStudio.imageConfig.provider')}</span>} htmlFor={`${fieldPrefix}-provider`}>
                                 <Select
+                                    id={`${fieldPrefix}-provider`}
                                     value={imageConfig.image_provider}
                                     onChange={(value) => setImageConfig((current) => ({ ...current, image_provider: value }))}
                                     options={[{ value: 'openai', label: 'openai' }]}
                                 />
                             </Form.Item>
-                            <Form.Item label="IMAGE_GEN_API_BASE">
+                            <Form.Item label={<span title="IMAGE_GEN_API_BASE">{t('mapStudio.imageConfig.base')}</span>} htmlFor={`${fieldPrefix}-api-base`}>
                                 <Input
+                                    id={`${fieldPrefix}-api-base`}
                                     value={imageConfig.image_api_base}
                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_base: event.target.value }))}
                                 />
@@ -1452,8 +1478,9 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                                 defaultModel={defaultImageModel}
                                 onChange={(image_model) => setImageConfig((current) => ({ ...current, image_model }))}
                             />
-                            <Form.Item label="IMAGE_GEN_API_KEY" extra={copy('imageKeyHint')}>
+                            <Form.Item label={<span title="IMAGE_GEN_API_KEY">{t('mapStudio.imageConfig.key')}</span>} htmlFor={`${fieldPrefix}-api-key`} extra={copy('imageKeyHint')}>
                                 <Input.Password
+                                    id={`${fieldPrefix}-api-key`}
                                     value={imageConfig.image_api_key}
                                     onChange={(event) => setImageConfig((current) => ({ ...current, image_api_key: event.target.value }))}
                                     autoComplete="off"
@@ -1461,10 +1488,13 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                             </Form.Item>
                         </div>
                         <Space wrap>
-                            <Button type="primary" icon={<RobotOutlined />} loading={characterGenerating} onClick={requestCharacterGeneration}>
-                                {copy('generateSprite')}
-                            </Button>
-                            {characterAsset && <Tag color="green">{characterAsset.sprite_name}</Tag>}
+                            <Popconfirm title={copy('confirmPhoto')} onConfirm={() => void requestCharacterGeneration()}>
+                                <Button type="primary" icon={<RobotOutlined aria-hidden />} loading={characterGenerating} disabled={generating}>
+                                    {copy('generateSprite')}
+                                </Button>
+                            </Popconfirm>
+                            {removePhotoButton}
+                            {!pendingPhoto && characterAsset && <Tag color="green">{characterAsset.sprite_name}</Tag>}
                         </Space>
                     </div>
                 )}
@@ -1487,12 +1517,13 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
 
     const renderChoiceGroup = (group: StudioGroup) => {
         const selected = selectedChoices[group.id] || '';
+        const customLabel = `${copy('customChoice')} · ${group.title}`;
         return (
             <section key={group.id} className="agent-studio-choice-group">
                 <div className="agent-studio-choice-header">
                     <Text strong>{group.title}</Text>
                     <Tooltip title={copy('rerollTooltip')}>
-                        <Button size="small" icon={<ReloadOutlined />} onClick={() => rerollOptions(group.id)} loading={generating} />
+                        <Button size="small" aria-label={`${copy('reroll')} · ${group.title}`} icon={<ReloadOutlined />} onClick={() => rerollOptions(group.id)} loading={generating} />
                     </Tooltip>
                 </div>
                 <div className="agent-studio-choice-list">
@@ -1506,10 +1537,11 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                                 key={`${group.id}-${option.id}-${option.label}`}
                                 type="button"
                                 className={`agent-studio-choice ${selected === value ? 'selected' : ''}`}
+                                aria-pressed={selected === value}
                                 onClick={() => selectChoice(group, value)}
                                 title={option.label}
                             >
-                                <span>{shortText(option.label, 80)}</span>
+                                <span>{selected === value && <CheckOutlined aria-hidden />} {shortText(option.label, 80)}</span>
                                 {option.description && <small>{option.description}</small>}
                             </button>
                         );
@@ -1519,9 +1551,15 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                             <div className="agent-studio-custom">
                                 <Input.TextArea
                                     size="small"
+                                    autoFocus
+                                    aria-label={customLabel}
                                     value={customText}
                                     onChange={(event) => setCustomText(event.target.value)}
-                                    onPressEnter={() => saveCustomChoice(group)}
+                                    onPressEnter={(event) => {
+                                        if (event.nativeEvent.isComposing || event.shiftKey) return;
+                                        event.preventDefault();
+                                        saveCustomChoice(group);
+                                    }}
                                     placeholder={copy('customPlaceholder')}
                                     maxLength={1200}
                                     autoSize={{ minRows: 1, maxRows: 5 }}
@@ -1531,13 +1569,14 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                         ) : (
                             <button
                                 type="button"
-                                className={`agent-studio-choice custom ${customChoices[group.id] && selected === customChoices[group.id] ? 'selected' : ''}`}
+                                className="agent-studio-choice custom"
+                                aria-label={customLabel}
                                 onClick={() => {
                                     setCustomEditingGroup(group.id);
                                     setCustomText(customChoices[group.id] || '');
                                 }}
                             >
-                                <span>{shortText(customChoices[group.id] || copy('customChoice'), 80)}</span>
+                                <EditOutlined aria-hidden /> {copy('customChoice')}
                             </button>
                         )
                     )}
@@ -1549,7 +1588,6 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
     const renderChoiceStep = () => (
         <>
             <div className="agent-studio-stepbar">
-                <Text type="secondary">{copy('pickHint')}</Text>
                 <Button icon={<ReloadOutlined />} onClick={() => rerollOptions()} loading={generating}>{copy('reroll')}</Button>
             </div>
             <div className="agent-studio-choice-grid">
@@ -1585,29 +1623,19 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
 
     const renderReviewStep = () => (
         <div className="agent-studio-review">
+            {pendingPhoto && (
+                <Button icon={<PictureOutlined />} onClick={() => setCurrentStep(0)}>{copy('reviewPhoto')}</Button>
+            )}
             {renderChanges()}
-            <div className="agent-studio-review-grid">
-                {renderCharacterPreview()}
-                <div className="agent-studio-review-summary">
-                    <div>
-                        <Text strong>{name || copy('unnamed')}</Text>
-                        <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                            {shortText(safeParseObject(profileJsonText, {}).persona || copy('noPreviewPersona'), 180)}
-                        </Paragraph>
-                    </div>
-                    <Space wrap>
-                        <Tag color="blue">{labelForChoice(groupById.get('identity_role'), selectedChoices.identity_role || '')}</Tag>
-                        <Tag color="purple">{labelForChoice(groupById.get('personality_core'), selectedChoices.personality_core || '')}</Tag>
-                        <Tag color="green">{selectedLocationLabel}</Tag>
-                        <Button size="small" icon={<SaveOutlined />} onClick={saveCurrentAgentToHub}>
-                            {copy('saveToHub')}
-                        </Button>
-                        <Button size="small" icon={<DownloadOutlined />} onClick={exportCurrentAgentPackZip}>
-                            {copy('exportAgentPackZip')}
-                        </Button>
-                    </Space>
-                </div>
-            </div>
+            {renderCharacterPreview()}
+            <Space wrap>
+                <Button icon={<SaveOutlined />} onClick={saveCurrentAgentToHub}>
+                    {copy('saveToHub')}
+                </Button>
+                <Button icon={<DownloadOutlined />} onClick={exportCurrentAgentPackZip}>
+                    {copy('exportAgentPackZip')}
+                </Button>
+            </Space>
             <Collapse
                 ghost
                 items={[
@@ -1616,11 +1644,11 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                         label: copy('advancedJson'),
                         children: (
                             <Space direction="vertical" style={{ width: '100%' }}>
-                                <Form.Item label={t('agentBuilder.fields.profileJson')}>
-                                    <Input.TextArea rows={9} value={profileJsonText} onChange={(event) => setProfileJsonText(event.target.value)} spellCheck={false} />
+                                <Form.Item label={t('agentBuilder.fields.profileJson')} htmlFor={`${fieldPrefix}-profile`}>
+                                    <Input.TextArea id={`${fieldPrefix}-profile`} rows={9} value={profileJsonText} onChange={(event) => setProfileJsonText(event.target.value)} spellCheck={false} />
                                 </Form.Item>
-                                <Form.Item label={t('agentBuilder.fields.extraKwargsJson')}>
-                                    <Input.TextArea rows={6} value={kwargsJsonText} onChange={(event) => setKwargsJsonText(event.target.value)} spellCheck={false} />
+                                <Form.Item label={t('agentBuilder.fields.extraKwargsJson')} htmlFor={`${fieldPrefix}-extra`}>
+                                    <Input.TextArea id={`${fieldPrefix}-extra`} rows={6} value={kwargsJsonText} onChange={(event) => setKwargsJsonText(event.target.value)} spellCheck={false} />
                                 </Form.Item>
                             </Space>
                         ),
@@ -1632,15 +1660,15 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
 
     const stepItems = stepKeys.map((key) => ({
         title: copy(`steps.${key}`),
-        icon: stepIcons[key],
     }));
 
+    const stepLabel = `${currentStep + 1} / ${stepItems.length} · ${stepItems[currentStep].title}`;
     const content = currentStep === 0
         ? renderSeedStep()
         : currentStep === stepKeys.length - 1
             ? renderReviewStep()
             : renderChoiceStep();
-    const saveDisabled = Boolean(photoFile && !characterAsset) || characterGenerating || generating;
+    const saveDisabled = pendingPhoto || characterGenerating || generating;
 
     return (
         <>
@@ -1648,12 +1676,15 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
             title={editingAgentId === null || duplicating ? t('agentBuilder.editor.addTitle') : t('agentBuilder.editor.editTitle')}
             open={open}
             onCancel={requestClose}
+            className="agent-studio-dialog"
+            centered
             keyboard={!confirmDiscard}
             width={width}
             destroyOnHidden
             forceRender
             footer={[
                 <Button key="cancel" disabled={saving} onClick={requestClose}>{t('agentBuilder.actions.cancel')}</Button>,
+                pendingPhoto && currentStepKey === 'review' ? removePhotoButton :
                 editingAgentId !== null && agentType === 'JiuwenClawAgent' && !duplicating && (
                     <Button key="duplicate" disabled={saveDisabled || saving} onClick={duplicate}>{copy('duplicate')}</Button>
                 ),
@@ -1661,13 +1692,16 @@ export const AgentEditorModal: React.FC<AgentEditorModalProps> = ({
                 currentStep < stepKeys.length - 1 ? (
                     <Button key="next" type="primary" disabled={invalidName || invalidId} onClick={() => setCurrentStep((value) => Math.min(stepKeys.length - 1, value + 1))}>{copy('next')}</Button>
                 ) : (
-                    <Button key="save" type="primary" loading={saving} disabled={saveDisabled || invalidName || invalidId} onClick={submitAgent}>{copy('saveAgent')}</Button>
+                    <Button key="save" ref={photoAction} type="primary" loading={saving} disabled={saveDisabled || invalidName || invalidId} onClick={submitAgent}>{copy('saveAgent')}</Button>
                 ),
             ]}
         >
             <div className="agent-studio">
                 {duplicating && <Alert type="info" showIcon message={copy('copyHint', { name: original?.name, id: agentId })} />}
-                <Steps className="agent-studio-steps" current={currentStep} items={stepItems} size="small" />
+                <div ref={stepHeading} tabIndex={-1} role="group" aria-label={stepLabel}>
+                    <Steps className="agent-studio-steps" current={currentStep} items={stepItems} size="small" />
+                    <div className="agent-studio-current-step">{stepLabel}</div>
+                </div>
                 {content}
             </div>
         </Modal>

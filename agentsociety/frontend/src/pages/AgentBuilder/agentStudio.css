@@ -2,16 +2,41 @@
     min-height: 100dvh;
     padding: 24px;
     overflow-x: hidden;
-    background: #fff;
+    background: #f4f6f4;
+    color: var(--god-ink);
 }
 
 .agent-studio {
-    min-height: 540px;
+    min-height: 0;
     container-type: inline-size;
 }
 
 .agent-studio-steps {
-    margin-bottom: 18px;
+    margin: 6px 0 20px;
+}
+
+@media (min-width: 861px) and (min-height: 440px) {
+    .agent-studio-dialog .ant-modal-content {
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100dvh - 48px);
+    }
+
+    .agent-studio-dialog .ant-modal-body {
+        min-height: 0;
+        overflow-y: auto;
+        padding: 4px;
+        overscroll-behavior: contain;
+    }
+
+    .agent-studio-dialog .ant-modal-footer {
+        border-top: 1px solid var(--god-line);
+        padding-top: 16px;
+    }
+
+    .agent-studio-dialog .ant-btn {
+        box-shadow: none;
+    }
 }
 
 .agent-studio .ant-form-item {
@@ -44,22 +69,25 @@
     gap: 18px;
 }
 
-.agent-studio-main,
-.agent-studio-side,
-.agent-studio-choice-group,
-.agent-studio-preview-card,
-.agent-studio-review-summary {
-    border: 1px solid #e5e7eb;
-    border-radius: 8px;
-    background: #fff;
-}
-
 .agent-studio-main {
-    padding: 16px;
+    min-width: 0;
 }
 
-.agent-studio-side {
-    padding: 14px;
+.agent-studio-main > .agent-studio-field-row:first-child {
+    margin-bottom: 16px;
+}
+
+.agent-studio-side,
+.agent-studio-review .agent-studio-preview-card {
+    min-width: 0;
+    padding: 16px;
+    border-radius: 12px;
+    background: #eff4f1;
+}
+
+.agent-studio-side .agent-studio-preview-card {
+    padding: 14px 0 0;
+    border-top: 1px solid var(--god-line);
 }
 
 .agent-studio-context-title {
@@ -112,17 +140,9 @@
 
 .agent-studio-agent-hub {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
-    margin-top: 12px;
-    margin-bottom: 12px;
-    padding: 12px;
-    border: 1px solid #d9e1ee;
-    border-radius: 8px;
-    background: #fbfdff;
-}
-
-.agent-studio-agent-hub .ant-typography {
-    margin-bottom: 0;
+    margin-block: 12px;
 }
 
 .agent-studio-agent-hub .ant-select-selector {
@@ -192,10 +212,8 @@
 
 .agent-studio-stepbar {
     display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    align-items: center;
-    margin-bottom: 12px;
+    justify-content: flex-end;
+    margin-bottom: 6px;
 }
 
 .agent-studio-choice-grid {
@@ -205,7 +223,9 @@
 }
 
 .agent-studio-choice-group {
-    padding: 12px;
+    min-width: 0;
+    padding-block: 12px;
+    border-top: 1px solid var(--god-line);
 }
 
 .agent-studio-choice-header {
@@ -236,7 +256,7 @@
     transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
 }
 
-.agent-studio-choice span {
+.agent-studio-choice > span:not(.anticon) {
     display: block;
     overflow-wrap: anywhere;
     line-height: 1.25;
@@ -280,6 +300,7 @@
 
 .agent-studio-review {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
 }
 
@@ -292,8 +313,7 @@
 }
 
 .agent-studio-preview-header,
-.agent-studio-preview-body,
-.agent-studio-review-grid {
+.agent-studio-preview-body {
     display: flex;
     gap: 12px;
 }
@@ -310,8 +330,14 @@
 
 .agent-studio-preview-copy {
     min-width: 0;
+    overflow-wrap: anywhere;
     display: grid;
     gap: 6px;
+}
+
+.agent-studio-preview-copy .ant-space,
+.agent-studio-preview-copy .ant-space-item {
+    max-width: 100%;
 }
 
 .agent-studio-preview-copy .ant-tag {
@@ -321,8 +347,7 @@
     overflow-wrap: anywhere;
 }
 
-.agent-studio-sprite-preview,
-.agent-studio-preview-placeholder {
+.agent-studio-sprite-preview {
     width: 96px;
     height: 128px;
     flex: 0 0 auto;
@@ -343,99 +368,30 @@
     image-rendering: pixelated;
 }
 
-.agent-studio-preview-placeholder {
-    position: relative;
-    overflow: hidden;
-}
-
-.agent-studio-preview-head,
-.agent-studio-preview-body-shape,
-.agent-studio-preview-leg {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    background: #2f6fed;
-    border: 2px solid #1f2937;
-}
-
-.agent-studio-preview-head {
-    top: 28px;
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    background: #9cc2ff;
-}
-
-.agent-studio-preview-body-shape {
-    top: 58px;
-    width: 34px;
-    height: 38px;
-    border-radius: 8px 8px 6px 6px;
-}
-
-.agent-studio-preview-leg {
-    top: 94px;
-    width: 10px;
-    height: 22px;
-    border-radius: 4px;
-}
-
-.agent-studio-preview-leg.left {
-    margin-left: -9px;
-}
-
-.agent-studio-preview-leg.right {
-    margin-left: 9px;
+.agent-studio-no-sprite {
+    flex: none;
+    color: var(--god-ink-soft);
+    font-size: 32px;
 }
 
 .agent-studio-preview-card.compact .agent-studio-preview-body {
     align-items: flex-start;
 }
 
-.agent-studio-preview-card.compact .agent-studio-sprite-preview,
-.agent-studio-preview-card.compact .agent-studio-preview-placeholder {
+.agent-studio-preview-card.compact .agent-studio-sprite-preview {
     width: 72px;
     height: 96px;
-}
-
-.agent-studio-review-grid {
-    align-items: stretch;
-}
-
-.agent-studio-review-grid .agent-studio-preview-card {
-    flex: 0 0 360px;
-}
-
-.agent-studio-review-summary {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    align-items: center;
-    padding: 14px;
 }
 
 @media (max-width: 860px) {
     .agent-studio-grid,
     .agent-studio-choice-grid,
-    .agent-studio-review-grid,
     .agent-studio-field-row,
     .agent-studio-field-row.compact,
     .agent-studio-field-row.image-config,
     .agent-studio-preview-row {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
         display: grid;
-    }
-
-    .agent-studio-review-grid .agent-studio-preview-card {
-        flex-basis: auto;
-    }
-
-    .agent-studio-review-summary {
-        display: block;
-    }
-
-    .agent-studio-review-summary .ant-space {
-        margin-top: 10px;
     }
 }
 
@@ -457,7 +413,46 @@
     }
 }
 
+.agent-import-preview .ant-table-cell {
+    overflow-wrap: anywhere;
+}
+
+.agent-studio-current-step {
+    display: none;
+}
+
+@media (max-width: 560px) {
+    .agent-studio-dialog .ant-modal-footer {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .agent-studio-dialog .ant-modal-footer .ant-btn {
+        height: auto;
+        min-height: 36px;
+        margin-inline-start: 0;
+        padding: 6px;
+        white-space: normal;
+    }
+
+    .agent-studio-dialog .ant-modal-footer .ant-btn:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+}
+
 @container (max-width: 700px) {
+    .agent-studio .agent-studio-steps {
+        display: none;
+    }
+
+    .agent-studio-current-step {
+        display: block;
+        margin-bottom: 16px;
+        font-weight: 600;
+        color: var(--god-ink-soft);
+    }
+
     .agent-studio-field-row,
     .agent-studio-field-row.compact,
     .agent-studio-field-row.image-config,
@@ -493,51 +488,19 @@
     border: 1px solid #e5e7eb;
 }
 
-/* GOD role studio redesign */
-.agent-builder-page {
-    min-height: 100dvh;
-    padding: 24px;
-    background:
-        linear-gradient(135deg, rgba(47, 95, 82, 0.12) 0%, transparent 38%),
-        linear-gradient(225deg, rgba(167, 107, 42, 0.1) 0%, transparent 34%),
-        linear-gradient(180deg, #f6f7f2 0%, #eef2ea 100%);
-    color: var(--god-ink);
-}
-
-.agent-builder-page::before {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    content: "";
-    opacity: 0.48;
-    background-image:
-        linear-gradient(rgba(23, 33, 29, 0.03) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(23, 33, 29, 0.028) 1px, transparent 1px);
-    background-size: 32px 32px;
-}
-
-.agent-builder-page > * {
-    position: relative;
-    z-index: 1;
-}
-
 .agent-studio-shell-card,
 .agent-studio-empty-state {
     overflow: hidden;
-    border: 1px solid rgba(23, 33, 29, 0.1);
-    border-radius: 10px;
-    background: rgba(251, 250, 246, 0.9);
-    box-shadow: 0 22px 58px rgba(23, 33, 29, 0.13);
+    border: 1px solid var(--god-line);
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: none;
 }
 
 .agent-studio-shell-card > .ant-card-head,
 .agent-studio-empty-state > .ant-card-head {
     min-height: 58px;
-    border-bottom-color: rgba(23, 33, 29, 0.08);
-    background:
-        linear-gradient(90deg, rgba(47, 95, 82, 0.12), transparent 44%),
-        rgba(251, 250, 246, 0.96);
+    border-bottom-color: var(--god-line);
 }
 
 .agent-studio-shell-card > .ant-card-head .ant-card-head-title,
@@ -573,43 +536,13 @@
 .agent-studio-action-bar {
     margin-bottom: 14px;
     padding: 12px;
-    border: 1px solid rgba(23, 33, 29, 0.09);
     border-radius: 8px;
-    background:
-        linear-gradient(90deg, rgba(47, 95, 82, 0.08), transparent 50%),
-        rgba(255, 255, 252, 0.72);
+    background: #eff4f1;
 }
 
-.agent-studio-main,
-.agent-studio-side,
-.agent-studio-choice-group,
-.agent-studio-preview-card,
-.agent-studio-review-summary,
-.agent-studio-agent-hub,
 .agent-studio-sprite-panel {
-    border-color: rgba(23, 33, 29, 0.1);
-    border-radius: 8px;
-    background: rgba(255, 255, 252, 0.78);
-    box-shadow: 0 12px 30px rgba(23, 33, 29, 0.07);
-}
-
-.agent-studio-main {
-    padding: 18px;
-}
-
-.agent-studio-side {
-    padding: 16px;
-    background:
-        linear-gradient(180deg, rgba(47, 95, 82, 0.08), transparent 44%),
-        rgba(255, 255, 252, 0.78);
-}
-
-.agent-studio-steps {
-    margin-bottom: 20px;
-    padding: 12px;
-    border: 1px solid rgba(23, 33, 29, 0.08);
-    border-radius: 8px;
-    background: rgba(255, 255, 252, 0.7);
+    border-color: var(--god-line);
+    background: #fff;
 }
 
 .agent-studio .ant-form-item-label > label {
@@ -618,15 +551,8 @@
 }
 
 .agent-studio-context-title {
-    color: var(--god-accent-strong);
+    color: #146878;
     font-weight: 800;
-}
-
-.agent-studio-agent-hub,
-.agent-studio-sprite-panel {
-    background:
-        linear-gradient(135deg, rgba(47, 95, 82, 0.08), rgba(167, 107, 42, 0.04)),
-        rgba(255, 255, 252, 0.74);
 }
 
 .agent-studio-choice {
@@ -659,36 +585,12 @@
     background: rgba(255, 255, 252, 0.62);
 }
 
-.agent-studio-preview-card {
-    background:
-        linear-gradient(145deg, rgba(47, 95, 82, 0.08), transparent 54%),
-        rgba(255, 255, 252, 0.82);
-}
-
 .agent-studio-sprite-preview,
-.agent-studio-preview-placeholder,
 .agent-studio-preview-box img,
 .agent-studio-preview-empty {
     border-color: rgba(23, 33, 29, 0.12);
     border-radius: 8px;
     background-color: rgba(255, 255, 252, 0.86);
-}
-
-.agent-studio-preview-head,
-.agent-studio-preview-body-shape,
-.agent-studio-preview-leg {
-    border-color: #17211d;
-    background: var(--god-accent);
-}
-
-.agent-studio-preview-head {
-    background: #b8cdbf;
-}
-
-.agent-studio-review-summary {
-    background:
-        linear-gradient(90deg, rgba(47, 95, 82, 0.1), rgba(167, 107, 42, 0.06)),
-        rgba(255, 255, 252, 0.78);
 }
 
 .agent-studio-empty-state {
@@ -709,6 +611,23 @@
         padding: 16px;
     }
 
+    .agent-studio-shell-card > .ant-card-head .ant-card-head-wrapper {
+        flex-wrap: wrap;
+        gap: 8px 16px;
+    }
+
+    .agent-studio-shell-card > .ant-card-head .ant-card-head-title {
+        flex: 1 0 auto;
+        max-width: 100%;
+        white-space: normal;
+    }
+
+    .agent-studio-shell-card > .ant-card-head .ant-card-extra {
+        max-width: 100%;
+        margin-inline-start: 0;
+    }
+
+    .agent-studio-shell-card > .ant-card-head,
     .agent-studio-empty-state > .ant-card-head {
         min-height: auto;
         padding: 14px 18px;
@@ -722,52 +641,6 @@
     .agent-studio-action-bar .ant-space-item {
         width: 100%;
     }
-}
-
-/* Brighter palette revision */
-.agent-builder-page {
-    background:
-        linear-gradient(135deg, rgba(120, 201, 216, 0.28) 0%, transparent 36%),
-        linear-gradient(225deg, rgba(232, 163, 63, 0.16) 0%, transparent 34%),
-        linear-gradient(0deg, rgba(111, 189, 131, 0.15) 0%, transparent 42%),
-        linear-gradient(180deg, #fbfffd 0%, #eef9f7 100%);
-}
-
-.agent-builder-page::before {
-    opacity: 0.5;
-    background-image:
-        linear-gradient(rgba(45, 145, 163, 0.035) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(45, 145, 163, 0.03) 1px, transparent 1px);
-}
-
-.agent-studio-shell-card,
-.agent-studio-empty-state {
-    border-color: rgba(45, 145, 163, 0.14);
-    background: rgba(255, 253, 248, 0.9);
-    box-shadow: 0 22px 54px rgba(38, 52, 58, 0.1);
-}
-
-.agent-studio-shell-card > .ant-card-head,
-.agent-studio-empty-state > .ant-card-head {
-    background:
-        linear-gradient(90deg, rgba(120, 201, 216, 0.18), rgba(255, 253, 248, 0.95) 45%),
-        rgba(255, 253, 248, 0.96);
-}
-
-.agent-studio-action-bar,
-.agent-studio-main,
-.agent-studio-side,
-.agent-studio-choice-group,
-.agent-studio-preview-card,
-.agent-studio-review-summary,
-.agent-studio-agent-hub,
-.agent-studio-sprite-panel,
-.agent-studio-steps {
-    border-color: rgba(45, 145, 163, 0.14);
-    background:
-        linear-gradient(135deg, rgba(120, 201, 216, 0.11), rgba(255, 253, 248, 0.84)),
-        rgba(255, 253, 248, 0.82);
-    box-shadow: 0 12px 28px rgba(38, 52, 58, 0.07);
 }
 
 .agent-studio-choice {
@@ -784,15 +657,49 @@
 .agent-studio-choice.selected {
     border-color: rgba(45, 145, 163, 0.5);
     background: rgba(45, 145, 163, 0.13);
+    color: #146878;
+}
+
+.agent-studio-choice:focus-visible,
+.agent-studio-record pre:focus-visible {
+    outline: 2px solid #146878;
+    outline-offset: 2px;
+}
+
+.agent-studio-source {
+    margin: 12px 0;
+    overflow-wrap: anywhere;
+}
+
+.agent-studio-source summary,
+.agent-studio-format summary {
+    width: fit-content;
     color: var(--god-accent-strong);
+    cursor: pointer;
+    line-height: 32px;
 }
 
-.agent-studio-preview-head,
-.agent-studio-preview-body-shape,
-.agent-studio-preview-leg {
-    background: var(--god-accent);
+.agent-studio-record {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 }
 
-.agent-studio-preview-head {
-    background: #a9dbe2;
+.agent-studio-record pre {
+    max-height: 18rem;
+    overflow: auto;
+    margin-bottom: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.agent-studio-identity,
+.agent-studio-record {
+    overflow-wrap: anywhere;
+}
+
+.agent-studio-shell-card .ant-table-row-expand-icon {
+    width: 24px;
+    height: 24px;
+    margin-inline-end: 0;
 }

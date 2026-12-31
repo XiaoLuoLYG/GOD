@@ -1542,6 +1542,7 @@ export default function SetupPage() {
                             <div className="setup-map-picker">
                                 <Form.Item name="map_id" noStyle>
                                     <Select
+                                        aria-label={copy('basics.mapPackage')}
                                         options={mapOptions}
                                         placeholder="the_ville"
                                         optionFilterProp="label"
@@ -1843,6 +1844,7 @@ export default function SetupPage() {
                                     <Col xs={24} lg={8}>
                                         <Text strong>{copy('edit.groupName')}</Text>
                                         <Input
+                                            aria-label={copy('edit.groupName')}
                                             value={env.kwargs.default_group_name}
                                             onChange={(event) => updateEnvField('default_group_name', event.target.value)}
                                             style={{ marginTop: 8 }}
@@ -1851,6 +1853,7 @@ export default function SetupPage() {
                                     <Col xs={12} lg={8}>
                                         <Text strong>{copy('edit.movementSpeed')}</Text>
                                         <InputNumber
+                                            aria-label={copy('edit.movementSpeed')}
                                             value={env.kwargs.movement_tiles_per_second}
                                             min={0.1}
                                             step={0.5}
@@ -1861,6 +1864,7 @@ export default function SetupPage() {
                                     <Col xs={12} lg={8}>
                                         <Text strong>{copy('edit.minSteps')}</Text>
                                         <InputNumber
+                                            aria-label={copy('edit.minSteps')}
                                             value={env.kwargs.movement_min_steps_per_trip}
                                             min={1}
                                             onChange={(value) => updateEnvField('movement_min_steps_per_trip', value)}
@@ -1877,6 +1881,7 @@ export default function SetupPage() {
                                 <>
                                     <Input.TextArea
                                         rows={16}
+                                        aria-label={copy('edit.stepsTab')}
                                         value={stepsJsonText}
                                         status={stepsJsonError ? 'error' : undefined}
                                         spellCheck={false}

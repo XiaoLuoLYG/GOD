@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect, type ReactElement } from 'react'
 import ReactDOM from 'react-dom/client'
 import './index.css'
 import './i18n'
@@ -20,6 +20,14 @@ const routerBasename = (() => {
     return base === '' ? undefined : base
 })()
 
+function Page({ titleKey, children }: { titleKey: string, children: ReactElement }) {
+    const { t } = useTranslation()
+    useEffect(() => {
+        document.title = t(titleKey)
+    }, [t, titleKey])
+    return children
+}
+
 function Home() {
     const { search } = useLocation()
     const workspace = new URLSearchParams(search).get('workspace_path') ?? import.meta.env.VITE_REPLAY_WORKSPACE_PATH
@@ -29,31 +37,31 @@ function Home() {
 const router = createBrowserRouter([
     {
         path: "/",
-        element: <Home />,
+        element: <Page titleKey="replay.pixel.overview.title"><Home /></Page>,
     },
     {
         path: "/pixel-replay",
-        element: <PixelReplay />,
+        element: <Page titleKey="replay.pixel.overview.title"><PixelReplay /></Page>,
     },
     {
         path: "/pixel-replay/:hypothesisId/:experimentId",
-        element: <PixelReplay />,
+        element: <Page titleKey="replay.pixel.overview.title"><PixelReplay /></Page>,
     },
     {
         path: "/agent-builder",
-        element: <AgentBuilder />,
+        element: <Page titleKey="agentBuilder.title"><AgentBuilder /></Page>,
     },
     {
         path: "/setup",
-        element: <SetupPage />,
+        element: <Page titleKey="setup.header.title"><SetupPage /></Page>,
     },
     {
         path: "/map-studio",
-        element: <MapStudioPage />,
+        element: <Page titleKey="mapStudio.header.title"><MapStudioPage /></Page>,
     },
     {
         path: "/skills",
-        element: <SkillsPage />,
+        element: <Page titleKey="skill.title"><SkillsPage /></Page>,
     },
     {
         path: "*",
@@ -63,14 +71,19 @@ const router = createBrowserRouter([
 
 const theme: ThemeConfig = {
     token: {
-        colorPrimary: "#2d91a3",
-        colorInfo: "#2d91a3",
+        colorPrimary: "#146878",
+        colorPrimaryHover: "#197483",
+        colorLink: "#146878",
+        colorLinkHover: "#197483",
+        colorInfo: "#146878",
         colorSuccess: "#56a66f",
         colorWarning: "#e8a33f",
-        colorError: "#d85f67",
+        colorError: "#b43748",
+        colorTextPlaceholder: "#596b72",
         borderRadius: 8,
         colorText: "#26343a",
-        colorTextSecondary: "#667982",
+        colorTextSecondary: "#516870",
+        colorTextTertiary: "#596b72",
         colorBgContainer: "#fffdf8",
         colorBgLayout: "#f1f8f7",
         colorBorder: "#d4e7e5",
@@ -83,6 +96,7 @@ const theme: ThemeConfig = {
         },
         Button: {
             algorithm: true,
+            colorLinkHover: "#197483",
             colorBgContainer: "#fffdf8",
             controlHeight: 36,
         },
@@ -94,14 +108,20 @@ const theme: ThemeConfig = {
         },
         Table: {
             headerBg: "#eaf7f5",
-            rowHoverBg: "rgba(45, 145, 163, 0.06)",
+            // Pinned cells must hide the columns scrolling underneath them.
+            rowHoverBg: "#f2f7f3",
         }
     }
 };
 
 const App = () => {
     const { i18n } = useTranslation();
-    const antdLocale = i18n.language?.startsWith('en') ? enUS : zhCN;
+    const english = i18n.resolvedLanguage === 'en';
+    const antdLocale = english ? enUS : zhCN;
+
+    useEffect(() => {
+        document.documentElement.lang = english ? 'en' : 'zh-CN';
+    }, [english]);
 
     return (
         <ConfigProvider theme={theme} locale={antdLocale}>
