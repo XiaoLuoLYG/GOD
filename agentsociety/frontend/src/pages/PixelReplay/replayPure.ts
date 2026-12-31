@@ -148,3 +148,18 @@ export function snapAxisToDevicePixels(scroll: number, zoom: number): number {
 export function shouldShowInitialReplayLoader(loading: boolean, hasFrame: boolean): boolean {
     return loading && !hasFrame;
 }
+
+/** Fold only the router's own single-resident header. Leave other output intact. */
+export function residentReply(result: string, agentId?: number) {
+    if (agentId === undefined) return { text: result };
+    const end = result.indexOf('\n\n');
+    if (end < 0) return { text: result };
+    const [target, time, steps, ...rest] = result.slice(0, end).split('\n');
+    const name = target.replace(/^(?:Target|目标): /, '');
+    if (target === name || !name.endsWith(` (agent_id=${agentId})`) || rest.length
+        || !/^(?:Simulation time|仿真时间): .+/.test(time)
+        || !/^(?:Completed steps|已执行 step): \d+$/.test(steps)) return { text: result };
+    const header = result.slice(0, end + 2) + '### ' + name + '\n';
+    if (!result.startsWith(header) || !result.slice(header.length).trim()) return { text: result };
+    return { text: result.slice(header.length), header: header.trimEnd() };
+}

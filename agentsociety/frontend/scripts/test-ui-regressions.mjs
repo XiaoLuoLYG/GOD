@@ -140,6 +140,7 @@ test('a failed or stopped launch cannot be mistaken for a ready first frame', ()
 
 import {
     displayStoredReplayText,
+    residentReply,
     getMapZoomBounds,
     placeAgentLabels,
     shouldShowInitialReplayLoader,
@@ -230,4 +231,22 @@ test('language refresh does not show the first-frame loader once a frame exists'
     assert.equal(shouldShowInitialReplayLoader(true, false), true);
     assert.equal(shouldShowInitialReplayLoader(true, true), false);
     assert.equal(shouldShowInitialReplayLoader(false, true), false);
+});
+
+test('only a matching resident transcript moves its routing header out of the reply', () => {
+    const names = ['Lin', '林同学'];
+    const text = 'Ready to read.\n### Notes\n<em>3</em>';
+    for (const [i, name] of names.entries()) {
+        const who = name + ' (agent_id=7)';
+        const title = i === 0 ? 'Target: ' + who + '\nSimulation time: 08:20\nCompleted steps: 2'
+            : '目标: ' + who + '\n仿真时间: 08:20\n已执行 step: 2';
+        const header = title + '\n\n### ' + who;
+        const result = header + '\n' + text;
+        assert.deepEqual(residentReply(result, 7), { text, header });
+        assert.deepEqual(residentReply(result, 8), { text: result });
+        assert.deepEqual(residentReply(result), { text: result });
+        for (const other of [text, '### Test\n\n' + text, title, header + '\n', 'Call failed']) {
+            assert.deepEqual(residentReply(other, 7), { text: other });
+        }
+    }
 });

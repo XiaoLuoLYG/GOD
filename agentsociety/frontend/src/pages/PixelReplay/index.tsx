@@ -8,6 +8,7 @@ import {
     Empty,
     message,
     Mentions,
+    Modal,
     Select,
     Space,
     Spin,
@@ -19,12 +20,15 @@ import {
 import {
     AimOutlined,
     CaretRightOutlined,
+    CloseOutlined,
     DownloadOutlined,
     PauseOutlined,
+    QuestionCircleOutlined,
     SendOutlined,
     SettingOutlined,
     StepBackwardOutlined,
     StepForwardOutlined,
+    SyncOutlined,
     ThunderboltOutlined,
     UserAddOutlined,
     ZoomInOutlined,
@@ -53,6 +57,7 @@ import {
     AGENT_NAME_LABEL_HEIGHT,
     AGENT_NAME_LABEL_WIDTH,
     displayStoredReplayText,
+    residentReply,
     getMapZoomBounds,
     placeAgentLabels,
     shouldShowInitialReplayLoader,
@@ -63,6 +68,11 @@ import {
 } from './replayPure';
 import { responseDetail, syncResidents, type SyncReceipt } from './residentSync';
 import './style.css';
+
+const siteImages = import.meta.glob<string>('../../../../../docs/site/assets/logo_no_bg.png', {
+    eager: true, import: 'default', query: '?url',
+});
+const logo = Object.values(siteImages)[0];
 
 const AgentBuilderPanel = React.lazy(() => import('../AgentBuilder')
     .then(module => ({ default: module.AgentBuilderPanel })));
@@ -281,6 +291,8 @@ type LiveInteraction = {
     id: string;
     type: LiveCommandMode;
     prompt: string;
+    command?: string;
+    agentId?: number;
     result?: string;
     artifactName?: string;
     targetLabel?: string;
@@ -312,6 +324,7 @@ type WalkableMap = {
     displayName: string;
     tileSize: number;
     tiledMapUrl: string;
+    tiledData: object;
     previewUrl?: string | null;
     tilesets: ReplayMapTileset[];
     characterSprites: ReplayMapCharacter[];
@@ -1380,6 +1393,7 @@ async function loadWalkableMap(mapInfo: ReplayMapInfo, t: TFunction, language: s
         displayName: localizeMapDisplayName(mapInfo, language),
         tileSize: mapInfo.tile_size || TILE_SIZE,
         tiledMapUrl: resolveAppUrl(mapInfo.tiled_map_url),
+        tiledData: map,
         previewUrl: resolveAppUrl(mapInfo.preview_url || ''),
         tilesets: (mapInfo.tilesets || []).map((tileset) => ({
             ...tileset,
@@ -1806,19 +1820,13 @@ function PixelTownCanvas({
     map,
     stepDurationMs,
     selectedAgentId,
-    commandComposer,
     onSelectAgent,
-    onOpenSetup,
-    onOpenSkills,
 }: {
     frame?: PixelFrame;
     map: WalkableMap;
     stepDurationMs: number;
     selectedAgentId?: number;
-    commandComposer?: React.ReactNode;
     onSelectAgent: (agentId: number) => void;
-    onOpenSetup: () => void;
-    onOpenSkills: () => void;
 }) {
     const { t, i18n } = useTranslation();
     const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1841,6 +1849,8 @@ function PixelTownCanvas({
     const [hoverState, setHoverState] = useState<AgentHoverState | undefined>();
     const [speechHoverAgentId, setSpeechHoverAgentId] = useState<number | undefined>();
     const [agentScreenPositions, setAgentScreenPositions] = useState<Record<number, AgentScreenPosition>>({});
+    const [mapState, setMapState] = useState<'loading' | 'ready' | 'failed'>('loading');
+    const [mapAttempt, setMapAttempt] = useState(0);
     const [canvasSize, setCanvasSize] = useState<CanvasSize>({ width: 0, height: 0 });
     const nameLabels = useMemo(() => {
         const anchors = (frame?.agents ?? []).flatMap(agent => {
@@ -2040,9 +2050,18 @@ function PixelTownCanvas({
             return;
         }
 
+        let active = true;
+        let missingTiles = false;
+        setMapState('loading');
         class PixelTownScene extends Phaser.Scene {
             preload() {
-                this.load.tilemapTiledJSON('smallville-map', map.tiledMapUrl);
+                this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, (file: Phaser.Loader.File) => {
+                    if (file.key === 'smallville-map' || map.tilesets.some(tileset => tileset.name === file.key)) {
+                        missingTiles = true;
+                    }
+                });
+                // Use the exact map already checked for walkable tiles, including on a texture retry.
+                this.load.tilemapTiledJSON('smallville-map', map.tiledData);
                 map.tilesets.forEach((tileset) => {
                     this.load.image(tileset.name, tileset.image_url);
                 });
@@ -2069,6 +2088,15 @@ function PixelTownCanvas({
             }
 
             create() {
+                if (!active) return;
+                if (missingTiles || !this.cache.tilemap.exists('smallville-map')) {
+                    setMapState('failed');
+                    return;
+                }
+                // The timeline can arrive before the canvas has painted its first frame.
+                this.game.events.once(Phaser.Core.Events.POST_RENDER, () => {
+                    if (active) setMapState('ready');
+                });
                 bridgeRef.current.scene = this;
                 const tilemap = this.make.tilemap({ key: 'smallville-map' });
                 const tilesets = map.tilesets
@@ -2158,6 +2186,7 @@ function PixelTownCanvas({
         });
 
         return () => {
+            active = false;
             gameRef.current?.destroy(true);
             gameRef.current = null;
             agentScreenPositionsRef.current = {};
@@ -2172,7 +2201,7 @@ function PixelTownCanvas({
             };
         };
         // Language-only updates keep this map asset. Recreating the game reloads the first frame.
-    }, [map.mapId, map.tiledMapUrl]);
+    }, [map.mapId, map.tiledMapUrl, mapAttempt]);
 
     useEffect(() => {
         const markers = bridgeRef.current.locationMarkers ?? [];
@@ -2229,7 +2258,7 @@ function PixelTownCanvas({
             }
             syncAgentScreenPositions();
             attempts += 1;
-            if (attempts >= 10 && (frameRef.current?.agents.length ?? 0) > 0) {
+            if (attempts >= 10) {
                 window.clearInterval(timer);
             }
         }, 120);
@@ -2250,8 +2279,21 @@ function PixelTownCanvas({
         return () => window.clearInterval(timer);
     }, [selectedAgentId, syncAgentScreenPositions]);
 
+    const resetLabel = t('replay.pixel.canvas.resetFit', { map: localizeMapDisplayName(map, i18n.language) });
+
     return (
-        <div className="pixel-town-canvas" ref={containerRef}>
+        <div className="pixel-town-canvas" ref={containerRef} data-map-state={mapState} aria-busy={mapState === 'loading'}>
+            {mapState === 'loading' && (
+                <div className="pixel-map-status" role="status">
+                    <Spin /> {t('replay.pixel.canvas.loading')}
+                </div>
+            )}
+            {mapState === 'failed' && (
+                <div className="pixel-map-status" role="alert">
+                    {t('replay.pixel.canvas.failed')}
+                    <Button onClick={() => setMapAttempt(attempt => attempt + 1)}>{t('replay.pixel.error.retry')}</Button>
+                </div>
+            )}
             {map.previewUrl ? (
                 <img
                     aria-hidden="true"
@@ -2260,13 +2302,14 @@ function PixelTownCanvas({
                     alt=""
                 />
             ) : null}
-            <div className="pixel-canvas-controls">
-                <Tooltip title={t('replay.pixel.canvas.resetFit', {
-                    map: localizeMapDisplayName(map, i18n.language),
-                })}>
+            <div className="pixel-canvas-toolbar">
+                <div className="pixel-canvas-controls">
                     <Button
                         shape="circle"
+                        title={resetLabel}
+                        aria-label={resetLabel}
                         icon={<AimOutlined />}
+                        disabled={mapState !== 'ready'}
                         onClick={() => {
                             if (bridgeRef.current.scene) {
                                 fitCameraToMap(bridgeRef.current.scene, bridgeRef.current);
@@ -2274,11 +2317,12 @@ function PixelTownCanvas({
                             }
                         }}
                     />
-                </Tooltip>
-                <Tooltip title={t('replay.pixel.canvas.zoomIn')}>
                     <Button
                         shape="circle"
+                        title={t('replay.pixel.canvas.zoomIn')}
+                        aria-label={t('replay.pixel.canvas.zoomIn')}
                         icon={<ZoomInOutlined />}
+                        disabled={mapState !== 'ready'}
                         onClick={() => {
                             if (bridgeRef.current.scene) {
                                 zoomCameraAtCenter(bridgeRef.current.scene, bridgeRef.current, 0.1);
@@ -2286,11 +2330,12 @@ function PixelTownCanvas({
                             }
                         }}
                     />
-                </Tooltip>
-                <Tooltip title={t('replay.pixel.canvas.zoomOut')}>
                     <Button
                         shape="circle"
+                        title={t('replay.pixel.canvas.zoomOut')}
+                        aria-label={t('replay.pixel.canvas.zoomOut')}
                         icon={<ZoomOutOutlined />}
+                        disabled={mapState !== 'ready'}
                         onClick={() => {
                             if (bridgeRef.current.scene) {
                                 zoomCameraAtCenter(bridgeRef.current.scene, bridgeRef.current, -0.1);
@@ -2298,28 +2343,9 @@ function PixelTownCanvas({
                             }
                         }}
                     />
-                </Tooltip>
+                </div>
             </div>
-            <div className="pixel-canvas-actions">
-                <Tooltip title={t('replay.pixel.canvas.newExperimentTooltip')}>
-                    <Button icon={<SettingOutlined />} onClick={onOpenSetup}>
-                        {t('replay.pixel.canvas.newExperiment')}
-                    </Button>
-                </Tooltip>
-                <Tooltip title={t('replay.pixel.canvas.skillsTooltip')}>
-                    <Button icon={<ThunderboltOutlined />} onClick={onOpenSkills}>
-                        {t('replay.pixel.canvas.skills')}
-                    </Button>
-                </Tooltip>
-                <LanguageToggle
-                    className="pixel-canvas-language-toggle"
-                    showLabel={false}
-                    shape="circle"
-                    size="small"
-                />
-            </div>
-            {commandComposer}
-            {frame?.agents.map((agent) => {
+            {mapState === 'ready' && frame?.agents.map((agent) => {
                 const position = nameLabels.get(agent.id);
                 if (!position) {
                     return null;
@@ -2339,12 +2365,12 @@ function PixelTownCanvas({
                     </div>
                 );
             })}
-            {speechHoverAgent
+            {mapState === 'ready' && speechHoverAgent
                 && speechHoverText
                 && speechHoverPosition ? (
                 <PixelAgentSpeechBubble text={speechHoverText} position={speechHoverPosition} />
             ) : null}
-            {frame?.agents.map((agent) => {
+            {mapState === 'ready' && frame?.agents.map((agent) => {
                 const position = agentScreenPositions[agent.id] ?? getFitScreenPosition(agent, map, canvasSize);
                 if (!position) {
                     return null;
@@ -2371,7 +2397,7 @@ function PixelTownCanvas({
                     />
                 );
             })}
-            {hoverState && hoveredAgent && frame && hoveredAgentSpeechItems.length === 0 && (
+            {mapState === 'ready' && hoverState && hoveredAgent && frame && hoveredAgentSpeechItems.length === 0 && (
                 <div
                     className="pixel-agent-hover-layer"
                     style={{ left: hoverState.x, top: hoverState.y }}
@@ -2938,6 +2964,7 @@ function ReplaySession({
     const [currentIndex, setCurrentIndex] = useState(0);
     const [selectedAgentId, setSelectedAgentId] = useState<number | undefined>();
     const [playing, setPlaying] = useState(false);
+    const [confirmAuto, setConfirmAuto] = useState(false);
     const [intervalMs, setIntervalMs] = useState(1000);
     const [loading, setLoading] = useState(true);
     const [stepLoading, setStepLoading] = useState(false);
@@ -2945,8 +2972,13 @@ function ReplaySession({
     const [liveStatus, setLiveStatus] = useState<LiveStatus | undefined>();
     const [liveBusy, setLiveBusy] = useState(false);
     const [livePrompt, setLivePrompt] = useState('');
+    const commandInput = useRef<React.ComponentRef<typeof Mentions>>(null);
+    const firstPicker = useRef<HTMLSelectElement>(null);
+    const [recipient, setRecipient] = useState<{ mode: LiveCommandMode; target: AskTarget } | null>(null);
     const [liveCompletionPrefix, setLiveCompletionPrefix] = useState<'/' | '@'>('/');
     const [liveInteractions, setLiveInteractions] = useState<LiveInteraction[]>([]);
+    const [railTab, setRailTab] = useState('summary');
+    const tabsRef = useRef<HTMLDivElement>(null);
     const [followLatest, setFollowLatest] = useState(true);
     const [agentBuilderOpen, setAgentBuilderOpen] = useState(false);
     const [agentDraftDirty, setAgentDraftDirty] = useState(false);
@@ -3319,17 +3351,37 @@ function ReplaySession({
             : { type: 'agent', agent_id: selectedAgentId }
     ), [selectedAgentId]);
 
-    const liveCommandParseResult = useMemo(() => (
-        parseLiveCommandInput(livePrompt, liveTargetMentions, profiles, fallbackCommandTarget)
-    ), [fallbackCommandTarget, livePrompt, liveTargetMentions, profiles]);
+    const commandExample = useMemo(() => {
+        const id = selectedAgentId ?? profiles[0]?.id;
+        const mention = liveTargetMentions.find(item => item.target.type === 'agent' && item.target.agent_id === id);
+        const hint = t('replay.pixel.command.inputHint');
+        if (!mention) return hint;
+        const example = t('replay.pixel.command.placeholder', { target: mention.label });
+        // A resident name can contain a reserved mention. Only suggest a single, matching target.
+        const parsed = parseLiveCommandInput(example, liveTargetMentions, profiles, fallbackCommandTarget);
+        return parsed.ok && parsed.target.type === 'agent' && parsed.target.agent_id === id ? example : hint;
+    }, [fallbackCommandTarget, liveTargetMentions, profiles, selectedAgentId, t]);
 
-    const liveCommandError = livePrompt.trim() === ''
+    const choosingTarget = !recipient && !livePrompt.trimStart().startsWith('/');
+    const liveCommandParseResult = useMemo<LiveCommandParseResult>(() => {
+        if (!recipient) return parseLiveCommandInput(livePrompt, liveTargetMentions, profiles, fallbackCommandTarget);
+        // A name or @mention inside a question must not redirect an explicitly selected recipient.
+        const { mode, target } = recipient;
+        if (target.type === 'agent' && !profiles.some(profile => profile.id === target.agent_id)) {
+            return { ok: false, errorKey: 'unknownTarget', errorValues: { target: target.agent_id } };
+        }
+        const prompt = livePrompt.trim();
+        return prompt ? { ok: true, mode, target, prompt } : { ok: false, errorKey: 'bodyRequired' };
+    }, [recipient, fallbackCommandTarget, livePrompt, liveTargetMentions, profiles]);
+
+    const liveCommandError = choosingTarget || (liveCommandParseResult.ok === false && liveCommandParseResult.errorKey === 'bodyRequired')
         ? undefined
         : formatLiveCommandError(liveCommandParseResult, t);
 
-    const liveCommandTargetLabel = liveCommandParseResult.ok
-        ? describeInteractionTarget(liveCommandParseResult.target, profiles, liveCommandParseResult.mode, t, currentLanguage)
-        : describeTargetSubject(fallbackCommandTarget, profiles, t, currentLanguage);
+    const destination = recipient ?? (liveCommandParseResult.ok ? liveCommandParseResult : null);
+    const liveCommandTargetLabel = destination
+        ? describeInteractionTarget(destination.target, profiles, destination.mode, t, currentLanguage)
+        : t('replay.pixel.command.title');
 
     const liveCommandOptions = useMemo(() => (
         liveCompletionPrefix === '/'
@@ -3347,6 +3399,7 @@ function ReplaySession({
         if (!liveBaseUrl) {
             return;
         }
+        setPlaying(false);
         setLiveBusy(true);
         try {
             const status = await postJson<LiveStatus>(withLiveWorkspace('/run-step'), {
@@ -3367,32 +3420,36 @@ function ReplaySession({
         }
         setLiveBusy(true);
         try {
-            if (liveAuto) {
-                const status = await postJson<LiveStatus>(withLiveWorkspace('/pause'));
-                setLiveStatus(status);
-            } else {
-                const status = await postJson<LiveStatus>(withLiveWorkspace('/auto'), {
+            if (!liveAuto) setPlaying(false);
+            const status = liveAuto
+                ? await postJson<LiveStatus>(withLiveWorkspace('/pause'))
+                : await postJson<LiveStatus>(withLiveWorkspace('/auto'), {
                     enabled: true,
                     tick: liveStatus?.default_tick,
                     interval_ms: intervalMs,
                 });
-                setLiveStatus(status);
-                setFollowLatest(true);
-            }
+            // An HTTP acknowledgement can arrive after the socket reports a step or a completed pause.
+            setLiveStatus(current => {
+                if (!current || current === liveStatus) return status;
+                if (current.step_count > status.step_count) return current;
+                return current.step_count === status.step_count && status.status === 'auto' ? current : status;
+            });
+            if (!liveAuto) setFollowLatest(true);
         } catch (err) {
             messageApi.error(err instanceof Error ? err.message : String(err));
         } finally {
             setLiveBusy(false);
         }
-    }, [intervalMs, liveAuto, liveBaseUrl, liveStatus?.default_tick, messageApi, withLiveWorkspace]);
+    }, [intervalMs, liveAuto, liveBaseUrl, liveStatus, messageApi, withLiveWorkspace]);
 
     const submitLiveInteraction = useCallback(async () => {
-        const parsedCommand = parseLiveCommandInput(
-            livePrompt,
-            liveTargetMentions,
-            profiles,
-            fallbackCommandTarget,
-        );
+        if (!liveWaiting || liveBusy) return;
+        if (choosingTarget) {
+            firstPicker.current?.focus();
+            messageApi.info(t('replay.pixel.command.chooseTarget'));
+            return;
+        }
+        const parsedCommand = liveCommandParseResult;
         if (!liveBaseUrl || !parsedCommand.ok) {
             const errorMessage = formatLiveCommandError(parsedCommand, t);
             if (errorMessage) {
@@ -3403,11 +3460,17 @@ function ReplaySession({
         const pending: LiveInteraction = {
             id: `${Date.now()}`,
             type: parsedCommand.mode,
-            prompt: livePrompt.trim(),
-            targetLabel: describeInteractionTarget(parsedCommand.target, profiles, parsedCommand.mode, t, currentLanguage),
+            prompt: parsedCommand.prompt,
+            command: recipient ? undefined : livePrompt.trim(),
+            agentId: parsedCommand.mode === 'ask' && parsedCommand.target.type === 'agent'
+                ? parsedCommand.target.agent_id : undefined,
+            targetLabel: liveCommandTargetLabel,
         };
         setLiveInteractions((items) => [...items, pending]);
+        setRailTab('live');
+        tabsRef.current?.scrollIntoView({ block: 'nearest' });
         setLivePrompt('');
+        setRecipient(null);
         setLiveBusy(true);
         try {
             const response = await postJson<{
@@ -3454,7 +3517,7 @@ function ReplaySession({
                 }
                 return next;
             });
-            messageApi.success(response.artifact_name ? t('replay.pixel.live.resultSaved', { name: response.artifact_name }) : t('replay.pixel.live.commandDone'));
+            if (response.artifact_name) messageApi.success(t('replay.pixel.live.resultSaved'));
         } catch (err) {
             const errorMessage = err instanceof Error ? err.message : String(err);
             setLiveInteractions((items) => items.map((item) => (
@@ -3473,7 +3536,8 @@ function ReplaySession({
         } finally {
             setLiveBusy(false);
         }
-    }, [currentLanguage, fallbackCommandTarget, liveBaseUrl, livePrompt, liveTargetMentions, messageApi, profiles, t, withLiveWorkspace]);
+    }, [choosingTarget, currentLanguage, liveBaseUrl, liveBusy, liveCommandParseResult, liveCommandTargetLabel,
+        livePrompt, liveWaiting, messageApi, recipient, t, withLiveWorkspace]);
 
     const frame = useMemo(() => {
         if (!walkableMap) {
@@ -3524,11 +3588,19 @@ function ReplaySession({
         && !liveBusy
         && liveCommandParseResult.ok;
 
-    const liveCommandMode = liveCommandParseResult.ok ? liveCommandParseResult.mode : undefined;
+    const chooseRecipient = (mode: LiveCommandMode, mention: LiveTargetMention) => {
+        setRecipient({ mode, target: mention.target });
+        window.requestAnimationFrame(() => commandInput.current?.focus());
+    };
+
+    const clearRecipient = () => {
+        setRecipient(null);
+        window.requestAnimationFrame(() => (firstPicker.current ?? commandInput.current)?.focus());
+    };
 
     const handleLiveCommandKeyDown = useCallback((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
         event.stopPropagation();
-        if (event.key === 'Tab' && !event.shiftKey) {
+        if (!recipient && event.key === 'Tab' && !event.shiftKey) {
             const completion = completeLivePromptAtCursor(
                 event.currentTarget.value,
                 event.currentTarget.selectionStart ?? event.currentTarget.value.length,
@@ -3545,12 +3617,12 @@ function ReplaySession({
                 return;
             }
         }
-        if (event.key !== 'Enter' || event.shiftKey) {
+        if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) {
             return;
         }
         event.preventDefault();
         submitLiveInteraction();
-    }, [liveTargetMentions, submitLiveInteraction]);
+    }, [recipient, liveTargetMentions, submitLiveInteraction]);
 
     const commandComposer = (
         <div
@@ -3560,32 +3632,72 @@ function ReplaySession({
             onWheel={(event) => event.stopPropagation()}
         >
             <div className="pixel-command-header">
-                <Space size={6} wrap>
-                    <Text strong>{t('replay.pixel.command.title')}</Text>
-                    {liveCommandMode && (
-                        <Tag color={liveCommandMode === 'ask' ? 'blue' : 'orange'}>
-                            {liveCommandMode === 'ask' ? t('replay.pixel.live.ask') : t('replay.pixel.live.intervene')}
-                        </Tag>
+                {!liveWaiting ? (
+                    <Text>{t('replay.pixel.live.status', { status: formatStatusLabel(liveStatus?.status, currentLanguage, 'offline') })}</Text>
+                ) : choosingTarget ? (
+                    <div className="pixel-command-pickers">
+                        {(['ask', 'intervene'] as const).map(mode => (
+                            <select
+                                key={mode}
+                                ref={mode === 'ask' ? firstPicker : undefined}
+                                aria-label={t(`replay.pixel.command.${mode}Target`)}
+                                disabled={liveBusy}
+                                value=""
+                                onChange={event => chooseRecipient(mode, liveTargetMentions[Number(event.target.value)])}
+                            >
+                                <option value="" disabled>{t(`replay.pixel.live.${mode}`)}</option>
+                                {liveTargetMentions.map((mention, index) => (
+                                    <option key={index} value={index}>
+                                        {mention.target.type === 'all_agents'
+                                            ? t('replay.pixel.target.allResidents', { count: profiles.length })
+                                            : mention.value}
+                                    </option>
+                                ))}
+                            </select>
+                        ))}
+                    </div>
+                ) : (
+                    <Space size={4}>
+                        <Text strong>{liveCommandTargetLabel}</Text>
+                        {recipient && (
+                            <Button
+                                type="text"
+                                icon={<CloseOutlined />}
+                                aria-label={t('replay.pixel.command.changeTarget')}
+                                onClick={clearRecipient}
+                            />
+                        )}
+                    </Space>
+                )}
+                <Tooltip
+                    trigger={['hover', 'focus', 'click']}
+                    title={(
+                        <Space direction="vertical" size={6}>
+                            {!recipient && <span>{t('replay.pixel.command.defaultTargetHint')}</span>}
+                            <span>{t('replay.pixel.command.hint')}</span>
+                        </Space>
                     )}
-                    <Tag>{liveCommandTargetLabel}</Tag>
-                </Space>
-                <Text type="secondary">
-                    {liveWaiting
-                        ? t('replay.pixel.command.hint')
-                        : t('replay.pixel.live.status', { status: formatStatusLabel(liveStatus?.status, currentLanguage, 'offline') })}
-                </Text>
+                >
+                    <Button
+                        type="text"
+                        icon={<QuestionCircleOutlined />}
+                        aria-label={t('replay.pixel.command.help')}
+                    />
+                </Tooltip>
             </div>
             <div className="pixel-command-row">
                 <Mentions
+                    ref={commandInput}
                     className="pixel-command-input"
+                    aria-label={liveCommandTargetLabel}
                     value={livePrompt}
                     onChange={setLivePrompt}
                     onKeyDown={handleLiveCommandKeyDown}
                     onSearch={(_text, prefix) => setLiveCompletionPrefix(prefix === '/' ? '/' : '@')}
                     disabled={!liveWaiting || liveBusy}
                     rows={2}
-                    prefix={['/', '@']}
-                    placeholder={t('replay.pixel.command.placeholder')}
+                    prefix={recipient ? [] : ['/', '@']}
+                    placeholder={recipient ? t(`replay.pixel.live.${recipient.mode}Placeholder`) : commandExample}
                     status={liveCommandError ? 'error' : undefined}
                     options={liveCommandOptions}
                 />
@@ -3600,11 +3712,7 @@ function ReplaySession({
                     {t('replay.pixel.live.send')}
                 </Button>
             </div>
-            <div className="pixel-command-footer">
-                <Text type={liveCommandError ? 'danger' : 'secondary'}>
-                    {liveCommandError ?? t('replay.pixel.command.defaultTargetHint')}
-                </Text>
-            </div>
+            {liveCommandError && <Text type="danger" role="alert">{liveCommandError}</Text>}
         </div>
     );
 
@@ -3650,39 +3758,103 @@ function ReplaySession({
     return (
         <div className="pixel-replay-page">
             {messageContextHolder}
+            <Modal
+                centered
+                open={confirmAuto}
+                title={t('replay.pixel.topbar.autoTitle')}
+                okText={t('replay.pixel.topbar.startAuto')}
+                cancelText={t('replay.pixel.topbar.cancelAuto')}
+                onCancel={() => setConfirmAuto(false)}
+                onOk={() => {
+                    setConfirmAuto(false);
+                    if (liveWaiting && !liveAuto && !liveBusy) void toggleLiveAuto();
+                }}
+            >
+                {t('replay.pixel.topbar.autoCost')}
+            </Modal>
+            <header className="pixel-session-header">
+                <h1 aria-label={`GOD · ${localizeMapDisplayName(frame.map, currentLanguage)}`}>
+                    {logo && <img src={logo} width="30" height="34" alt="" />}
+                    <strong>GOD</strong>
+                    <span>{localizeMapDisplayName(frame.map, currentLanguage)}</span>
+                </h1>
+                <div className="pixel-canvas-actions">
+                    <Button
+                        title={t('replay.pixel.canvas.newExperimentTooltip')}
+                        icon={<SettingOutlined aria-hidden />}
+                        onClick={() => navigate('/setup')}
+                    >
+                        {t('replay.pixel.canvas.newExperiment')}
+                    </Button>
+                    <Button
+                        title={t('replay.pixel.canvas.skillsTooltip')}
+                        icon={<ThunderboltOutlined aria-hidden />}
+                        onClick={() => navigate('/skills')}
+                    >
+                        {t('replay.pixel.canvas.skills')}
+                    </Button>
+                    <LanguageToggle
+                        className="pixel-canvas-language-toggle"
+                        showLabel={false}
+                        shape="circle"
+                        size="small"
+                    />
+                </div>
+            </header>
             <PixelTownCanvas
                 key={frame.map.mapId}
                 frame={frame}
                 map={frame.map}
                 stepDurationMs={intervalMs}
                 selectedAgentId={selectedAgentId}
-                commandComposer={commandComposer}
                 onSelectAgent={setSelectedAgentId}
-                onOpenSetup={() => navigate('/setup')}
-                onOpenSkills={() => navigate('/skills')}
             />
 
+            {commandComposer}
             <aside className="pixel-right-rail">
                 <Card className="pixel-rail-controls" variant="borderless">
                     <div className="pixel-rail-control-header">
-                        <Space size={6} wrap>
-                            <Tag color="blue">{t('replay.pixel.topbar.stepTag', { step: frame.step + 1 })}</Tag>
-                            {liveStatus && <Tag color="geekblue">{t('replay.pixel.topbar.liveSteps', { count: liveStatus.step_count })}</Tag>}
-                            <Button
-                                disabled
-                                className={`pixel-live-status-button status-${liveStatus?.status ?? 'offline'}`}
-                            >
+                        <div className="pixel-step-position">
+                            <strong>{t('replay.pixel.topbar.stepTag', { step: frame.step + 1 })}</strong>
+                            <span role="status" className={`pixel-live-status status-${liveStatus?.status ?? 'offline'}`}>
                                 {formatStatusLabel(liveStatus?.status, currentLanguage, 'offline')}
-                            </Button>
-                        </Space>
+                            </span>
+                            {liveStatus && <span>{t('replay.pixel.topbar.liveSteps', { count: liveStatus.step_count })}</span>}
+                        </div>
                         <Text type="secondary">{formatTime(frame.t ?? timeline.find(point => point.step === frame.step)?.t)}</Text>
                     </div>
                     <div className="pixel-rail-control-actions">
+                        <div className="pixel-rail-auto-actions">
+                            <Button
+                                className="pixel-run-step-button"
+                                type="primary"
+                                icon={<StepForwardOutlined aria-hidden />}
+                                loading={liveBusy && liveStatus?.status === 'running_step'}
+                                disabled={!liveWaiting || liveBusy}
+                                onClick={runLiveStep}
+                            >
+                                {t('replay.pixel.topbar.runStep')}
+                            </Button>
+                            <Button
+                                icon={liveAuto ? <PauseOutlined aria-hidden /> : <SyncOutlined aria-hidden />}
+                                disabled={liveBusy || (!liveAuto && !liveWaiting)}
+                                onClick={() => liveAuto ? void toggleLiveAuto() : setConfirmAuto(true)}
+                            >
+                                {liveAuto ? t('replay.pixel.topbar.pauseAuto') : t('replay.pixel.topbar.auto')}
+                            </Button>
+                            {stepLoading && <Spin size="small" />}
+                        </div>
                         <div className="pixel-rail-main-actions">
                             <Button
-                                icon={playing ? <PauseOutlined /> : <CaretRightOutlined />}
-                                type="primary"
-                                onClick={() => setPlaying((value) => !value)}
+                                icon={playing ? <PauseOutlined aria-hidden /> : <CaretRightOutlined aria-hidden />}
+                                disabled={timeline.length < 2}
+                                onClick={() => {
+                                    if (!playing) {
+                                        setFollowLatest(false);
+                                        if (currentIndex === timeline.length - 1) setCurrentIndex(0);
+                                    }
+                                    setPlaying(value => !value);
+                                }}
                             >
                                 {playing ? t('replay.pixel.topbar.pause') : t('replay.pixel.topbar.play')}
                             </Button>
@@ -3690,7 +3862,7 @@ function ReplaySession({
                                 <Button
                                     shape="circle"
                                     icon={<StepBackwardOutlined />}
-                                    disabled={timeline.length <= 1}
+                                    disabled={currentIndex <= 0}
                                     onClick={() => {
                                         setFollowLatest(false);
                                         setCurrentIndex((index) => Math.max(0, index - 1));
@@ -3699,33 +3871,13 @@ function ReplaySession({
                                 <Button
                                     shape="circle"
                                     icon={<StepForwardOutlined />}
-                                    disabled={timeline.length <= 1}
+                                    disabled={currentIndex >= timeline.length - 1}
                                     onClick={() => {
                                         setFollowLatest(false);
                                         setCurrentIndex((index) => Math.min(timeline.length - 1, index + 1));
                                     }}
                                 />
                             </div>
-                            <Button
-                                className="pixel-run-step-button"
-                                type="primary"
-                                icon={<StepForwardOutlined />}
-                                loading={liveBusy && liveStatus?.status === 'running_step'}
-                                disabled={!liveWaiting || liveBusy}
-                                onClick={runLiveStep}
-                            >
-                                {t('replay.pixel.topbar.runStep')}
-                            </Button>
-                        </div>
-                        <div className="pixel-rail-auto-actions">
-                            <Button
-                                icon={liveAuto ? <PauseOutlined /> : <CaretRightOutlined />}
-                                loading={liveBusy && !liveAuto}
-                                disabled={liveBusy || (!liveAuto && !liveWaiting)}
-                                onClick={toggleLiveAuto}
-                            >
-                                {liveAuto ? t('replay.pixel.topbar.pauseAuto') : t('replay.pixel.topbar.auto')}
-                            </Button>
                             <Select
                                 value={intervalMs}
                                 className="pixel-rail-speed-select"
@@ -3737,7 +3889,6 @@ function ReplaySession({
                                     { value: 250, label: '4x' },
                                 ]}
                             />
-                            {stepLoading && <Spin size="small" />}
                         </div>
                     </div>
                     <input
@@ -3746,7 +3897,7 @@ function ReplaySession({
                         min={0}
                         max={Math.max(0, timeline.length - 1)}
                         value={Math.min(currentIndex, Math.max(0, timeline.length - 1))}
-                        disabled={timeline.length === 0}
+                        disabled={timeline.length < 2}
                         onChange={(event) => {
                             setFollowLatest(false);
                             setCurrentIndex(Number(event.target.value));
@@ -3754,10 +3905,11 @@ function ReplaySession({
                     />
                 </Card>
 
-                <div className="pixel-rail-tabs-shell">
+                <div className="pixel-rail-tabs-shell" ref={tabsRef}>
                     <Tabs
                         className="pixel-rail-tabs"
-                        defaultActiveKey="summary"
+                        activeKey={railTab}
+                        onChange={setRailTab}
                         items={[
                             {
                                 key: 'summary',
@@ -3777,17 +3929,14 @@ function ReplaySession({
                                                 </Button>
                                             </div>
                                             <div className="pixel-replay-stats">
-                                                <Tag>{t('replay.pixel.overview.residents', { count: info?.agent_count ?? profiles.length })}</Tag>
-                                                <Tag>{t('replay.pixel.overview.steps', { count: info?.total_steps ?? timeline.length })}</Tag>
-                                                <Tag color="geekblue">
-                                                    {localizeMapDisplayName(frame.map, currentLanguage)}
-                                                </Tag>
+                                                <span>{t('replay.pixel.overview.residents', { count: info?.agent_count ?? profiles.length })}</span>
+                                                <span>{t('replay.pixel.overview.steps', { count: info?.total_steps ?? timeline.length })}</span>
                                                 {envSnapshot?.total_messages_sent !== undefined && (
-                                                    <Tag color="green">{t('replay.pixel.overview.messages', { count: Number(envSnapshot.total_messages_sent) || 0 })}</Tag>
+                                                    <span>{t('replay.pixel.overview.messages', { count: Number(envSnapshot.total_messages_sent) || 0 })}</span>
                                                 )}
-                                                <Tag color={communications.length > 0 ? 'blue' : undefined}>
+                                                <span>
                                                     {t('replay.pixel.overview.communications', { count: communications.length })}
-                                                </Tag>
+                                                </span>
                                                 {missingReplayTileCount > 0 && (
                                                     <Tag color="orange">{t('replay.pixel.overview.missingTiles', { count: missingReplayTileCount })}</Tag>
                                                 )}
@@ -3983,39 +4132,31 @@ function ReplaySession({
                                 label: t('replay.pixel.rail.live'),
                                 children: (
                                     <div className="pixel-rail-pane pixel-live-pane">
-                                        <div className="pixel-live-console-header">
-                                            <Space size={8} wrap>
-                                                <Text strong>{t('replay.pixel.live.title')}</Text>
-                                                <Tag>{liveCommandTargetLabel}</Tag>
-                                            </Space>
-                                            <Text type="secondary">
-                                                {liveWaiting
-                                                    ? t('replay.pixel.command.inputHint')
-                                                    : t('replay.pixel.live.status', { status: formatStatusLabel(liveStatus?.status, currentLanguage, 'offline') })}
-                                            </Text>
-                                        </div>
                                         <div className="pixel-live-result-stream">
                                             {liveInteractions.length === 0 ? (
                                                 <div className="pixel-live-empty">
                                                     <Text type="secondary">{t('replay.pixel.live.empty')}</Text>
                                                 </div>
-                                            ) : liveInteractions.slice().reverse().slice(0, 8).map((item) => (
-                                                <div className="pixel-live-result-card" key={item.id}>
-                                                    <div className="pixel-communication-meta">
-                                                        <Space size={6} wrap>
-                                                            <Tag color={item.type === 'ask' ? 'blue' : 'orange'}>
-                                                                {item.type === 'ask' ? t('replay.pixel.live.ask') : t('replay.pixel.live.intervene')}
-                                                            </Tag>
-                                                            {item.targetLabel && <Tag>{item.targetLabel}</Tag>}
-                                                        </Space>
-                                                        {item.artifactName && <Text type="secondary">{item.artifactName}</Text>}
+                                            ) : liveInteractions.slice().reverse().slice(0, 8).map((item) => {
+                                                const reply = residentReply(item.result ?? t('replay.pixel.live.waitingResult'), item.agentId);
+                                                return (
+                                                    <div className="pixel-live-result-card" key={item.id}>
+                                                        <Text className="pixel-live-target">{item.targetLabel}</Text>
+                                                        <Text strong className="pixel-live-prompt">{item.prompt}</Text>
+                                                        <Text className="pixel-live-result-text" aria-live="polite">
+                                                            {reply.text}
+                                                        </Text>
+                                                        {(item.command || item.artifactName || reply.header) && (
+                                                            <details>
+                                                                <summary>{t('replay.pixel.live.details')}</summary>
+                                                                {item.command && <div>{item.command}</div>}
+                                                                {item.artifactName && <Text code copyable>{item.artifactName}</Text>}
+                                                                {reply.header && <div>{reply.header}</div>}
+                                                            </details>
+                                                        )}
                                                     </div>
-                                                    <Text strong className="pixel-live-prompt">{item.prompt}</Text>
-                                                    <Text className="pixel-live-result-text">
-                                                        {item.result ?? t('replay.pixel.live.waitingResult')}
-                                                    </Text>
-                                                </div>
-                                            ))}
+                                                );
+                                            })}
                                         </div>
                                     </div>
                                 ),
